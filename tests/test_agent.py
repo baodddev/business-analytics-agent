@@ -1,0 +1,67 @@
+from langchain_core.messages import AIMessage, HumanMessage
+
+from app import agent, config, db
+from tests.conftest import FakeLLM
+
+
+def call(name, i, **args):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call_{i}"}])
+
+
+BY_BRANCH = 'SELECT "Branch", SUM("Sales") AS "Sales" FROM sales GROUP BY "Branch"'
+
+
+def run(message="Doanh thu theo chi nhánh?", history=()):
+    events = list(agent.stream_chat(message, list(history)))
+    assert events[-1][0] == "done"
+    return events, events[-1][1]
+
+
+def test_query_then_chart_then_answer(fake_llm):
+    fake_llm([
+        call("run_sql", 1, query=BY_BRANCH),
+        call("make_chart", 2, type="bar", title="Doanh thu theo chi nhánh", x="Branch", y="Sales", query=BY_BRANCH),
+        AIMessage("Chi nhánh **Alex** dẫn đầu."),
+    ])
+    events, done = run()
+    assert done["answer"] == "Chi nhánh **Alex** dẫn đầu."
+    assert len(done["sql"]) == 2 and done["sql"][0].endswith("LIMIT 200")
+    assert len(done["charts"]) == 1 and len(done["charts"][0]["data"]) == 3
+    assert done["usage"]["steps"] == 2
+    kinds = [e for e, _ in events]
+    assert kinds.count("step") == 2 and "chart" in kinds
+
+
+def test_blocked_sql_goes_back_to_llm(fake_llm):
+    fake_llm([call("run_sql", 1, query="DROP TABLE sales"), AIMessage("Không thể thực hiện.")])
+    _, done = run()
+    assert done["sql"] == [] and done["answer"] == "Không thể thực hiện."
+    assert db.run_query("SELECT COUNT(*) AS n FROM sales") == [{"n": 1000}]
+
+
+def test_chart_with_unknown_column_is_an_error_for_llm(fake_llm):
+    fake_llm([call("make_chart", 1, type="bar", title="t", x="Nope", y="Sales", query=BY_BRANCH), AIMessage("ok")])
+    _, done = run()
+    assert done["charts"] == [] and done["answer"] == "ok"
+
+
+def test_stops_after_max_steps(fake_llm):
+    fake_llm([call("run_sql", i, query="SELECT 1 FROM sales") for i in range(50)])
+    _, done = run()
+    assert done["answer"] == agent.GIVE_UP
+
+
+def test_history_is_trimmed_to_last_10_turns(monkeypatch):
+    seen = []
+
+    class Recording(FakeLLM):
+        def _generate(self, messages, *args, **kwargs):
+            seen.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    monkeypatch.setattr(config, "get_llm", lambda: Recording(messages=iter([AIMessage("ok")]), disable_streaming=True))
+    history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(30)]
+    run("câu mới", history)
+    sent = seen[0]
+    assert [m.content for m in sent[1:-1]] == [f"m{i}" for i in range(10, 30)]
+    assert isinstance(sent[-1], HumanMessage) and sent[-1].content == "câu mới"
