@@ -1,0 +1,17 @@
+[
+  {"question": "Tổng doanh thu của toàn bộ dữ liệu là bao nhiêu?", "sql": "SELECT SUM(Sales) FROM sales"},
+  {"question": "Có tổng cộng bao nhiêu đơn hàng?", "sql": "SELECT COUNT(*) FROM sales"},
+  {"question": "Chi nhánh nào có doanh thu cao nhất năm 2020?", "sql": "SELECT Branch FROM sales WHERE Date LIKE '2020-%' GROUP BY Branch ORDER BY SUM(Sales) DESC LIMIT 1"},
+  {"question": "Doanh thu năm 2020 của chi nhánh Giza là bao nhiêu?", "sql": "SELECT SUM(Sales) FROM sales WHERE Branch = 'Giza' AND Date LIKE '2020-%'"},
+  {"question": "Dòng sản phẩm nào có tổng doanh thu cao nhất?", "sql": "SELECT ProductLine FROM sales GROUP BY ProductLine ORDER BY SUM(Sales) DESC LIMIT 1"},
+  {"question": "Dòng sản phẩm nào có rating trung bình thấp nhất?", "sql": "SELECT ProductLine FROM sales GROUP BY ProductLine ORDER BY AVG(Rating) ASC LIMIT 1"},
+  {"question": "Tổng lợi nhuận gộp (gross income) năm 2019 là bao nhiêu?", "sql": "SELECT SUM(GrossIncome) FROM sales WHERE Date LIKE '2019-%'"},
+  {"question": "Giá trị trung bình mỗi đơn hàng là bao nhiêu?", "sql": "SELECT AVG(Sales) FROM sales"},
+  {"question": "Phương thức thanh toán nào được dùng nhiều nhất (theo số đơn)?", "sql": "SELECT Payment FROM sales GROUP BY Payment ORDER BY COUNT(*) DESC LIMIT 1"},
+  {"question": "Khách hàng Member đã mua tổng doanh thu bao nhiêu?", "sql": "SELECT SUM(Sales) FROM sales WHERE CustomerType = 'Member'"},
+  {"question": "Tháng nào có doanh thu cao nhất? Trả lời theo dạng YYYY-MM.", "sql": "SELECT substr(Date, 1, 7) FROM sales GROUP BY substr(Date, 1, 7) ORDER BY SUM(Sales) DESC LIMIT 1"},
+  {"question": "Doanh thu tháng 3 năm 2019 là bao nhiêu?", "sql": "SELECT SUM(Sales) FROM sales WHERE Date LIKE '2019-03-%'"},
+  {"question": "Chi nhánh Alex nằm ở thành phố nào?", "sql": "SELECT DISTINCT City FROM sales WHERE Branch = 'Alex'"},
+  {"question": "Rating trung bình của chi nhánh Cairo là bao nhiêu?", "sql": "SELECT AVG(Rating) FROM sales WHERE Branch = 'Cairo'"},
+  {"question": "Có bao nhiêu đơn hàng do khách hàng nữ (Female) mua?", "sql": "SELECT COUNT(*) FROM sales WHERE Gender = 'Female'"}
+]
