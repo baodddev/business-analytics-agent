@@ -1,0 +1,27 @@
+import sqlglot
+from sqlglot import exp
+
+
+def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
+    """Return a safe, row-limited version of `sql`, or raise ValueError explaining why it is rejected."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, read=dialect) if s is not None]
+    except sqlglot.errors.SqlglotError as e:
+        raise ValueError(f"SQL không hợp lệ: {e}") from None
+    if len(statements) != 1:
+        raise ValueError("Chỉ được chạy đúng 1 câu lệnh.")
+    query = statements[0]
+    if not isinstance(query, exp.Query) or query.find(exp.Insert, exp.Update, exp.Delete, exp.Create, exp.Drop):
+        raise ValueError("Chỉ cho phép câu lệnh SELECT.")
+
+    ctes = {cte.alias_or_name.lower() for cte in query.find_all(exp.CTE)}
+    tables = {t.name.lower() for t in query.find_all(exp.Table)} - ctes
+    denied = tables - allowed
+    if denied:
+        raise ValueError(f"Không được truy cập bảng: {', '.join(sorted(denied)) or '(table function)'}. Chỉ cho phép: {', '.join(sorted(allowed))}.")
+
+    limit = query.args.get("limit")
+    n = limit.expression if limit else None
+    if not (isinstance(n, exp.Literal) and n.is_int and int(n.this) <= max_rows):
+        query = query.limit(max_rows)
+    return query.sql(dialect=dialect)
