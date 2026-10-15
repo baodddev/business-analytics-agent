@@ -1,0 +1,130 @@
+import json
+
+import httpx
+import openai
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from sqlalchemy.exc import OperationalError
+
+from app import config, db
+from app.main import app
+from tests.conftest import FakeLLM
+
+client = TestClient(app, raise_server_exceptions=False)
+KEY = {"X-API-Key": "test-key"}
+BY_BRANCH = 'SELECT "Branch", SUM("Sales") AS "Sales" FROM sales GROUP BY "Branch"'
+
+
+def script():
+    return [
+        AIMessage("", tool_calls=[{"name": "make_chart", "id": "c1", "args": {
+            "type": "bar", "title": "Doanh thu theo chi nhánh", "x": "Branch", "y": "Sales", "query": BY_BRANCH}}]),
+        AIMessage("Chi nhánh **Alex** dẫn đầu doanh thu."),
+    ]
+
+
+class Failing(FakeLLM):
+    def _generate(self, *args, **kwargs):
+        raise openai.APITimeoutError(request=httpx.Request("POST", "http://llm"))
+
+
+@pytest.fixture
+def llm_down(monkeypatch):
+    monkeypatch.setattr(config, "get_llm", lambda: Failing(messages=iter([]), disable_streaming=True))
+
+
+@pytest.fixture
+def db_down(monkeypatch):
+    def boom(*args, **kwargs):
+        raise OperationalError("SELECT", {}, Exception("unable to open database file"))
+
+    monkeypatch.setattr(db, "run_query", boom)
+
+
+def sse_events(text):
+    events = []
+    for block in text.strip().split("\n\n"):
+        event, data = block.split("\n", 1)
+        events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return events
+
+
+def test_health():
+    assert client.get("/health").json() == {"status": "ok", "db": "ok"}
+
+
+def test_health_db_down(db_down):
+    r = client.get("/health")
+    assert r.status_code == 503 and r.json()["db"] == "error"
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong"}])
+def test_rejects_bad_api_key(headers):
+    r = client.post("/chat", json={"message": "hi"}, headers=headers)
+    assert r.status_code == 401 and r.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_empty_configured_key_rejects_everything(monkeypatch):
+    monkeypatch.setattr(config, "AGENT_API_KEY", "")
+    assert client.post("/chat", json={"message": "hi"}, headers={"X-API-Key": ""}).status_code == 401
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/chat", {"message": ""}),
+    ("/chat", {"message": "x" * 2001}),
+    ("/chat", {"message": "hi", "history": [{"role": "system", "content": "x"}]}),
+    ("/report", {"from": "2019-03-01", "to": "2019-01-01"}),
+    ("/report", {"from": "not-a-date", "to": "2019-01-01"}),
+])
+def test_invalid_input(path, body):
+    r = client.post(path, json=body, headers=KEY)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_malformed_json():
+    r = client.post("/chat", content=b"{not json", headers={**KEY, "Content-Type": "application/json"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_chat(fake_llm):
+    fake_llm(script())
+    r = client.post("/chat", json={"message": "Chi nhánh nào doanh thu cao nhất?"}, headers=KEY)
+    body = r.json()
+    assert r.status_code == 200
+    assert set(body) == {"answer", "charts", "sql", "usage"}
+    assert body["answer"].startswith("Chi nhánh **Alex**")
+    assert body["charts"][0]["type"] == "bar" and len(body["charts"][0]["data"]) == 3
+
+
+def test_chat_llm_down(llm_down):
+    r = client.post("/chat", json={"message": "hi"}, headers=KEY)
+    assert r.status_code == 502 and r.json()["error"]["code"] == "LLM_ERROR"
+
+
+def test_chat_stream(fake_llm):
+    fake_llm(script())
+    r = client.post("/chat/stream", json={"message": "Chi nhánh nào doanh thu cao nhất?"}, headers=KEY)
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert "Chi nhánh" in r.text  # Vietnamese is not \u-escaped
+    events = sse_events(r.text)
+    kinds = [e for e, _ in events]
+    assert kinds[0] == "step" and "chart" in kinds and "token" in kinds and kinds[-1] == "done"
+    assert events[-1][1]["answer"].startswith("Chi nhánh **Alex**")
+
+
+def test_chat_stream_llm_down(llm_down):
+    events = sse_events(client.post("/chat/stream", json={"message": "hi"}, headers=KEY).text)
+    assert events == [("error", {"code": "LLM_ERROR", "message": "Xử lý thất bại, vui lòng thử lại."})]
+
+
+def test_report(fake_llm):
+    fake_llm([AIMessage("## Nhận xét\n- ...")])
+    r = client.post("/report", json={"from": "2019-01-01", "to": "2019-03-31"}, headers=KEY)
+    assert r.status_code == 200
+    assert set(r.json()) == {"period", "kpis", "sections", "summary"}
+
+
+def test_report_db_down(db_down):
+    r = client.post("/report", json={"from": "2019-01-01", "to": "2019-03-31"}, headers=KEY)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "DB_ERROR"
