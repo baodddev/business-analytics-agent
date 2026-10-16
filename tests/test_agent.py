@@ -32,6 +32,14 @@ def test_query_then_chart_then_answer(fake_llm):
     assert kinds.count("step") == 2 and "chart" in kinds
 
 
+def test_answer_given_as_content_blocks_becomes_text(fake_llm):
+    # Gemini returns content as a list of blocks instead of a str.
+    fake_llm([AIMessage([{"type": "text", "text": "Giza "}, {"type": "text", "text": "dẫn đầu."}])])
+    events, done = run()
+    assert done["answer"] == "Giza dẫn đầu."
+    assert ("token", {"text": "Giza dẫn đầu."}) in events
+
+
 def test_blocked_sql_goes_back_to_llm(fake_llm):
     fake_llm([call("run_sql", 1, query="DROP TABLE sales"), AIMessage("Không thể thực hiện.")])
     _, done = run()

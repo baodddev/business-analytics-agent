@@ -4,7 +4,6 @@ import secrets
 from datetime import date
 from typing import Literal
 
-import openai
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -53,10 +52,13 @@ def _http_error(_: Request, e: StarletteHTTPException):
     return _error(e.status_code, "INVALID_INPUT" if e.status_code == 400 else "HTTP_ERROR", str(e.detail))
 
 
-@app.exception_handler(openai.APIError)
-def _llm_error(_: Request, e: openai.APIError):
+def _llm_error(_: Request, e: Exception):
     log.exception("LLM error")
     return _error(502, "LLM_ERROR", "Không gọi được mô hình AI, vui lòng thử lại sau.")
+
+
+for _cls in config.LLM_ERRORS:
+    app.add_exception_handler(_cls, _llm_error)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -113,7 +115,7 @@ def chat_stream(req: ChatRequest):
                 yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         except Exception as e:
             log.exception("stream failed")
-            code = "LLM_ERROR" if isinstance(e, openai.APIError) else "DB_ERROR" if isinstance(e, SQLAlchemyError) else "INTERNAL_ERROR"
+            code = "LLM_ERROR" if isinstance(e, config.LLM_ERRORS) else "DB_ERROR" if isinstance(e, SQLAlchemyError) else "INTERNAL_ERROR"
             yield f"event: error\ndata: {json.dumps({'code': code, 'message': 'Xử lý thất bại, vui lòng thử lại.'}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

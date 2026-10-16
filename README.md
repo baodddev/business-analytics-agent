@@ -11,9 +11,7 @@ Frontend ──► ASP.NET Backend ──REST/SSE + X-API-Key──► Agent (Fa
 ### 0. Yêu cầu
 
 - Python 3.12+ (đã chạy trên 3.14)
-- Một LLM hỗ trợ tool-calling, qua API tương thích OpenAI:
-  - **Local, miễn phí:** [Ollama](https://ollama.com) + `ollama pull qwen2.5:7b`
-  - **Hoặc** API key của OpenAI / provider tương thích OpenAI khác
+- Một LLM provider có API tương thích OpenAI, với model hỗ trợ tool-calling
 
 ### 1. Cài đặt
 
@@ -50,15 +48,9 @@ Kết quả: file `business_data.db` với bảng `sales` (1000 dòng).
 Copy `.env.example` thành `.env` rồi điền:
 
 ```env
-# Ollama local
-OPENAI_API_KEY=ollama
-OPENAI_BASE_URL=http://localhost:11434/v1
-OPENAI_MODEL=qwen2.5:7b
-
-# hoặc OpenAI
-# OPENAI_API_KEY=sk-...
-# OPENAI_BASE_URL=https://api.openai.com/v1
-# OPENAI_MODEL=gpt-4o-mini
+OPENAI_API_KEY=<api-key-của-provider>
+OPENAI_BASE_URL=<base-url-tương-thích-openai>
+OPENAI_MODEL=<model-id>
 
 DATABASE_URL=sqlite:///business_data.db
 ALLOWED_TABLES=sales
@@ -92,7 +84,7 @@ print(r.json()["answer"])
 pytest
 ```
 
-Test dùng LLM giả nên không cần Ollama/API key, nhưng cần file `data/SuperMarketAnalysis.csv`.
+Test dùng LLM giả nên không cần LLM provider, nhưng cần file `data/SuperMarketAnalysis.csv`.
 
 ### 6. Đánh giá độ chính xác với LLM thật
 
@@ -109,7 +101,7 @@ docker build -t ba-agent .
 docker run -p 8000:8000 --env-file .env ba-agent
 ```
 
-Nếu LLM là Ollama chạy trên máy host, đổi `OPENAI_BASE_URL=http://host.docker.internal:11434/v1`.
+Nếu LLM chạy trên máy host, trong `OPENAI_BASE_URL` dùng `host.docker.internal` thay cho `localhost`.
 
 ### Lỗi thường gặp
 
@@ -118,8 +110,8 @@ Nếu LLM là Ollama chạy trên máy host, đổi `OPENAI_BASE_URL=http://host
 | `FileNotFoundError: data/SuperMarketAnalysis.csv` | Chưa tải dataset (bước 2) |
 | `/health` trả `503` | Chưa chạy `python setup_db.py`, hoặc `DATABASE_URL` sai |
 | `401 UNAUTHORIZED` | Thiếu header `X-API-Key` hoặc khác `AGENT_API_KEY` trong `.env` |
-| `502 LLM_ERROR` | Ollama chưa chạy (`ollama serve`), sai `OPENAI_BASE_URL`/`OPENAI_MODEL`, hoặc API key sai |
-| Câu trả lời chứa `{"name": "run_sql", ...}` hoặc số liệu sai | Model quá nhỏ, không gọi tool được (vd. `llama3.2` 3B chỉ đúng 3/15 câu eval). Đổi sang model mạnh hơn |
+| `502 LLM_ERROR` | LLM provider không truy cập được, sai `OPENAI_BASE_URL`/`OPENAI_MODEL`, hoặc API key sai |
+| Câu trả lời chứa `{"name": "run_sql", ...}` hoặc số liệu sai | Model không hỗ trợ tool-calling tốt. Đổi model và kiểm tra lại bằng `python -m evals.run` |
 
 ## API (cho backend)
 

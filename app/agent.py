@@ -74,8 +74,9 @@ def stream_chat(message: str, history: list[dict]) -> Iterator[tuple[str, dict]]
         ):
             if mode == "messages":
                 chunk, meta = data
-                if meta.get("langgraph_node") == "agent" and isinstance(chunk.content, str) and chunk.content:
-                    yield "token", {"text": chunk.content}
+                # .text: Gemini sends content as a list of blocks, OpenAI-style models as a str.
+                if meta.get("langgraph_node") == "agent" and chunk.text:
+                    yield "token", {"text": chunk.text}
                 continue
             for node, update in data.items():
                 for msg in (update or {}).get("messages", []):
@@ -84,7 +85,7 @@ def stream_chat(message: str, history: list[dict]) -> Iterator[tuple[str, dict]]
                             steps += 1
                             yield "step", {"tool": call["name"], "sql": call["args"].get("query")}
                         if not msg.tool_calls:
-                            answer = msg.content
+                            answer = msg.text
                     elif msg.artifact:
                         sql.append(msg.artifact["sql"])
                         if "chart" in msg.artifact:

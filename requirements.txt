@@ -2,6 +2,7 @@ fastapi==0.143.1
 uvicorn==0.54.0
 langgraph==1.2.15
 langchain-openai==1.7.2
+langchain-google-genai==4.4.2
 sqlalchemy==2.0.54
 sqlglot==30.23.0
 pandas==3.0.6

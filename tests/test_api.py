@@ -102,6 +102,18 @@ def test_chat_llm_down(llm_down):
     assert r.status_code == 502 and r.json()["error"]["code"] == "LLM_ERROR"
 
 
+def test_chat_gemini_error_is_502(monkeypatch):
+    from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
+
+    class GeminiFailing(FakeLLM):
+        def _generate(self, *args, **kwargs):
+            raise ChatGoogleGenerativeAIError("quota exceeded")
+
+    monkeypatch.setattr(config, "get_llm", lambda: GeminiFailing(messages=iter([]), disable_streaming=True))
+    r = client.post("/chat", json={"message": "hi"}, headers=KEY)
+    assert r.status_code == 502 and r.json()["error"]["code"] == "LLM_ERROR"
+
+
 def test_chat_stream(fake_llm):
     fake_llm(script())
     r = client.post("/chat/stream", json={"message": "Chi nhánh nào doanh thu cao nhất?"}, headers=KEY)

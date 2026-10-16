@@ -29,7 +29,10 @@ def main():
     passed = 0
     for i, case in enumerate(cases, 1):
         expected = next(iter(db.run_query(case["sql"])[0].values()))
-        *_, (_, done) = agent.stream_chat(case["question"], [])
+        try:
+            *_, (_, done) = agent.stream_chat(case["question"], [])
+        except Exception as e:  # one provider error must not abort the whole eval
+            done = {"answer": f"<{type(e).__name__}: {str(e)[:150]}>"}
         ok = matches(done["answer"], expected)
         passed += ok
         print(f"[{'PASS' if ok else 'FAIL'}] {i:2}. {case['question']}\n        expected={expected!r}\n        answer={done['answer'][:200]!r}")
