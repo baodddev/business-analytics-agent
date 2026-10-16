@@ -4,6 +4,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app.report import build_report
+from tests.conftest import OTHER
 
 
 def expected(df, start, end, region=None):
@@ -57,3 +58,9 @@ def test_empty_period_skips_llm(fake_llm):
     assert rep["kpis"] == {"revenue": 0.0, "gross_profit": 0.0, "gross_margin_pct": 0.0, "orders": 0, "units": 0.0,
                            "discount": 0.0, "avg_order_value": 0.0}
     assert rep["sections"] == []
+
+
+def test_report_respects_scope(fake_llm):
+    fake_llm([])
+    rep = build_report(date(2024, 1, 1), date(2025, 12, 31), None, scope=OTHER)
+    assert rep["kpis"]["orders"] == 0 and rep["sections"] == []

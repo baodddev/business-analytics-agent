@@ -1,7 +1,7 @@
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app import agent, config, db
-from tests.conftest import SALES, FakeLLM
+from tests.conftest import DEMO, OTHER, SALES, FakeLLM
 
 
 def call(name, i, **args):
@@ -100,3 +100,30 @@ def test_history_is_trimmed_to_last_10_turns(monkeypatch):
     sent = seen[0]
     assert [m.content for m in sent[1:-1]] == [f"m{i}" for i in range(10, 30)]
     assert isinstance(sent[-1], HumanMessage) and sent[-1].content == "câu mới"
+
+
+def test_tools_use_scope_from_config(monkeypatch):
+    seen = []
+
+    class Recording(FakeLLM):
+        def _generate(self, messages, *a, **k):
+            seen.append(messages)
+            return super()._generate(messages, *a, **k)
+
+    script = iter([call("run_sql", 1, query="SELECT COUNT(*) AS n FROM fact_sales"), AIMessage("ok")])
+    monkeypatch.setattr(config, "get_llm", lambda: Recording(messages=script, disable_streaming=True))
+    list(agent.stream_chat("x", [], scope=OTHER))  # OTHER: dataset with no rows
+    assert seen[1][-1].content == '[{"n": 0}]'
+
+
+def test_schema_text_describes_scope_only():
+    text = agent.schema_text(OTHER)
+    assert "tenant_id" not in text and "Giá trị của region" not in text  # no rows -> no category values
+    assert "Miền Bắc" in agent.schema_text(DEMO)
+
+
+def test_schema_cache_expires(monkeypatch):
+    first = agent.schema_text(DEMO)
+    monkeypatch.setattr(agent.time, "time", lambda: 10**10)  # far-future 10-minute bucket
+    monkeypatch.setattr(agent.db, "safe_query", lambda *a, **k: ("", []))
+    assert agent.schema_text(DEMO) != first

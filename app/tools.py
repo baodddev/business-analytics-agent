@@ -1,10 +1,16 @@
 import json
 from typing import Literal
 
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import config, db
+
+
+def _scope(run_config: RunnableConfig) -> db.Scope | None:
+    # stream_chat passes the request scope here; LangChain injects run_config and keeps it out of the tool schema.
+    return run_config.get("configurable", {}).get("scope")
 
 
 def _error(e: Exception) -> tuple[str, None]:
@@ -13,10 +19,10 @@ def _error(e: Exception) -> tuple[str, None]:
 
 
 @tool(response_format="content_and_artifact")
-def run_sql(query: str):
+def run_sql(query: str, run_config: RunnableConfig):
     """Chạy đúng 1 câu SELECT trên database và trả kết quả dạng JSON (tối đa 200 dòng)."""
     try:
-        sql, rows = db.safe_query(query)
+        sql, rows = db.safe_query(query, scope=_scope(run_config))
     except (ValueError, SQLAlchemyError) as e:
         return _error(e)
     content = json.dumps(rows[: config.LLM_ROWS], ensure_ascii=False, default=str)
@@ -27,11 +33,11 @@ def run_sql(query: str):
 
 
 @tool(response_format="content_and_artifact")
-def make_chart(type: Literal["bar", "line", "pie"], title: str, x: str, y: str, query: str):
+def make_chart(type: Literal["bar", "line", "pie"], title: str, x: str, y: str, query: str, run_config: RunnableConfig):
     """Tạo biểu đồ cho người dùng. `query` là câu SELECT trả về cột `x` (nhãn) và cột `y` (giá trị số).
     bar: so sánh giữa các nhóm, line: xu hướng theo thời gian, pie: tỉ trọng."""
     try:
-        sql, rows = db.safe_query(query)
+        sql, rows = db.safe_query(query, scope=_scope(run_config))
     except (ValueError, SQLAlchemyError) as e:
         return _error(e)
     if rows and not {x, y} <= rows[0].keys():
