@@ -127,3 +127,19 @@ def test_schema_cache_expires(monkeypatch):
     monkeypatch.setattr(agent.time, "time", lambda: 10**10)  # far-future 10-minute bucket
     monkeypatch.setattr(agent.db, "safe_query", lambda *a, **k: ("", []))
     assert agent.schema_text(DEMO) != first
+
+
+def test_closing_stream_stops_llm_calls(monkeypatch):
+    calls = []
+
+    class Counting(FakeLLM):
+        def _generate(self, *a, **k):
+            calls.append(1)
+            return super()._generate(*a, **k)
+
+    script = iter([call("run_sql", i, query="SELECT 1 FROM fact_sales") for i in range(10)])
+    monkeypatch.setattr(config, "get_llm", lambda: Counting(messages=script, disable_streaming=True))
+    gen = agent.stream_chat("x", [])
+    next(e for e in gen if e[0] == "step")
+    gen.close()  # what Starlette does when the SSE client disconnects
+    assert len(calls) == 1
