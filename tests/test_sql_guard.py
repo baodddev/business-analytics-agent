@@ -45,3 +45,28 @@ def test_uses_target_dialect_for_limit():
 def test_rejects_unsafe_sql(sql):
     with pytest.raises(ValueError):
         g(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT set_config('app.tenant_id', 'x', false) FROM sales",
+    "SELECT * FROM sales WHERE set_config('app.tenant_id', 'x', false) IS NOT NULL",
+    "SELECT current_setting('app.tenant_id') FROM sales",
+    "SELECT pg_read_file('/etc/passwd') FROM sales",
+    "SELECT pg_sleep(10) FROM sales",
+    "SELECT * FROM public.sales",
+    "SELECT * FROM main.sales",
+])
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+def test_rejects_unsafe_functions_and_qualified_tables(sql, dialect):
+    with pytest.raises(ValueError):
+        g(sql, dialect)
+
+
+@pytest.mark.parametrize("sql,dialect", [
+    ("SELECT to_char(d, 'YYYY-MM'), date_trunc('month', d), EXTRACT(MONTH FROM d) FROM sales", "postgres"),
+    ("SELECT age(d), make_date(2025, 1, 1) FROM sales", "postgres"),
+    ("SELECT strftime('%Y-%m', d), julianday(d), substr(d, 1, 7) FROM sales", "sqlite"),
+    ("SELECT ROUND(100.0 * SUM(x) / SUM(y), 2), COALESCE(a, 0), RANK() OVER (ORDER BY x) FROM sales", "postgres"),
+])
+def test_allows_common_analytics_functions(sql, dialect):
+    g(sql, dialect)

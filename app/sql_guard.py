@@ -1,6 +1,10 @@
 import sqlglot
 from sqlglot import exp
 
+# Functions sqlglot doesn't model (parsed as Anonymous) that are still harmless. Every other unknown function is
+# rejected: that blocks set_config/current_setting (tenant switching under RLS), pg_read_file, pg_sleep, dblink...
+SAFE_FUNCTIONS = {"julianday", "strftime", "age", "make_date", "date_part", "to_date", "now"}
+
 
 def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
     """Return a safe, row-limited version of `sql`, or raise ValueError explaining why it is rejected."""
@@ -19,6 +23,11 @@ def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
     denied = tables - allowed
     if denied:
         raise ValueError(f"Không được truy cập bảng: {', '.join(sorted(denied)) or '(table function)'}. Chỉ cho phép: {', '.join(sorted(allowed))}.")
+    if any(t.args.get("db") or t.args.get("catalog") for t in query.find_all(exp.Table)):
+        raise ValueError("Không được ghi tên schema trước bảng.")
+    for f in query.find_all(exp.Anonymous):
+        if f.name.lower() not in SAFE_FUNCTIONS:
+            raise ValueError(f"Không được dùng hàm: {f.name}.")
 
     limit = query.args.get("limit")
     n = limit.expression if limit else None
