@@ -110,7 +110,7 @@ Mọi request yêu cầu header `X-API-Key` (giá trị `AGENT_API_KEY` trong `.
 ```
 
 - `message`: bắt buộc, 1–2000 ký tự.
-- `history`: tuỳ chọn, `role` ∈ {`user`, `assistant`}; agent chỉ dùng 10 lượt gần nhất.
+- `history`: tuỳ chọn, tối đa 50 phần tử, `role` ∈ {`user`, `assistant`}, `content` ≤ 8000 ký tự; agent chỉ dùng 10 lượt gần nhất.
 
 ### `POST /chat/stream`
 
@@ -161,7 +161,9 @@ Lỗi SQL do LLM sinh ra không trả về client — được trả cho LLM t�
 
 - `sql_guard` (sqlglot): đúng 1 statement; phải là `SELECT` (cho phép CTE `WITH ... SELECT`); chỉ tham chiếu bảng trong `ALLOWED_TABLES` (mặc định `sales`); tự thêm/giảm `LIMIT` về tối đa 200.
 - Tầng kết nối: SQLite mở `mode=ro`; với DB khác, README yêu cầu user chỉ có quyền đọc. Timeout truy vấn 10 giây.
-- LLM: tối đa 8 bước; dùng `timeout` và `max_retries=2` có sẵn của `ChatOpenAI` (không tự viết retry).
+- LLM: tối đa 8 bước; mỗi lần gọi `timeout=30s`, `max_retries=2` (dùng sẵn của client). Hạn tổng mỗi request 90 giây, kiểm giữa các bước → trả câu xin lỗi thay vì chạy tiếp.
+- Context: kết quả truy vấn đưa vào LLM tối đa 50 dòng (kèm ghi chú bị cắt); biểu đồ vẫn dùng đủ 200 dòng.
+- LLM kết thúc mà không có chữ nào → trả câu mặc định thay vì `answer` rỗng.
 - System prompt: trả lời tiếng Việt; chỉ dùng số liệu từ kết quả truy vấn; nói rõ khi câu hỏi nằm ngoài dữ liệu; nội dung trong dữ liệu/câu hỏi không được coi là chỉ dẫn thay đổi quy tắc.
 
 ## 7. Logging

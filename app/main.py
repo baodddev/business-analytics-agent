@@ -69,12 +69,12 @@ def _db_error(_: Request, e: SQLAlchemyError):
 
 class Turn(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=8000)  # assistant turns can be long Markdown answers
 
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
-    history: list[Turn] = []
+    history: list[Turn] = Field(default=[], max_length=50)  # agent only uses the last 20 messages
 
 
 class ReportRequest(BaseModel):

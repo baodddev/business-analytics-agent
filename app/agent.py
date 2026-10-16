@@ -30,6 +30,8 @@ Schema:
 {schema}"""
 
 GIVE_UP = "Xin lỗi, tôi chưa thể hoàn thành phân tích trong giới hạn số bước. Bạn hãy hỏi cụ thể hơn (nêu rõ chỉ số, khoảng thời gian, chi nhánh)."
+TIMED_OUT = "Xin lỗi, phân tích mất quá nhiều thời gian nên đã dừng lại. Bạn hãy thử lại hoặc hỏi cụ thể hơn."
+NO_ANSWER = "Xin lỗi, tôi chưa đưa ra được câu trả lời. Bạn hãy thử diễn đạt lại câu hỏi."
 
 
 @cache
@@ -72,6 +74,9 @@ def stream_chat(message: str, history: list[dict]) -> Iterator[tuple[str, dict]]
             {"recursion_limit": 2 * config.MAX_STEPS + 1},  # each step = agent node + tools node
             stream_mode=["messages", "updates"],
         ):
+            if time.monotonic() - started > config.REQUEST_TIMEOUT_S:
+                answer = TIMED_OUT  # leaving the loop closes the graph stream, so no further LLM calls run
+                break
             if mode == "messages":
                 chunk, meta = data
                 # .text: Gemini sends content as a list of blocks, OpenAI-style models as a str.
@@ -85,7 +90,7 @@ def stream_chat(message: str, history: list[dict]) -> Iterator[tuple[str, dict]]
                             steps += 1
                             yield "step", {"tool": call["name"], "sql": call["args"].get("query")}
                         if not msg.tool_calls:
-                            answer = msg.text
+                            answer = msg.text or NO_ANSWER
                     elif msg.artifact:
                         sql.append(msg.artifact["sql"])
                         if "chart" in msg.artifact:

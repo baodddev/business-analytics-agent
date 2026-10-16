@@ -6,7 +6,9 @@ from app import config
 
 def test_gemini_endpoint_uses_native_client(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    assert isinstance(config.get_llm(), ChatGoogleGenerativeAI)
+    llm = config.get_llm()
+    assert isinstance(llm, ChatGoogleGenerativeAI)
+    assert llm.max_retries == 4  # google-genai treats this as total attempts
 
 
 def test_other_endpoints_use_openai_client(monkeypatch):

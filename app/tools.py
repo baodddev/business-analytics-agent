@@ -4,7 +4,7 @@ from typing import Literal
 from langchain_core.tools import tool
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import db
+from app import config, db
 
 
 def _error(e: Exception) -> tuple[str, None]:
@@ -19,7 +19,11 @@ def run_sql(query: str):
         sql, rows = db.safe_query(query)
     except (ValueError, SQLAlchemyError) as e:
         return _error(e)
-    return json.dumps(rows, ensure_ascii=False, default=str), {"sql": sql}
+    content = json.dumps(rows[: config.LLM_ROWS], ensure_ascii=False, default=str)
+    if len(rows) > config.LLM_ROWS:
+        # Keeps the context small: a raw SELECT * would otherwise add ~25k tokens per step.
+        content += f"\n(Chỉ hiển thị {config.LLM_ROWS}/{len(rows)} dòng đầu. Hãy dùng GROUP BY/SUM/COUNT hoặc LIMIT để thu gọn kết quả.)"
+    return content, {"sql": sql}
 
 
 @tool(response_format="content_and_artifact")

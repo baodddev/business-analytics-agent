@@ -125,7 +125,7 @@ Mọi endpoint trừ `/health` cần header `X-API-Key`. Lỗi luôn có dạng 
 | `GET /health` | | `{"status": "ok", "db": "ok"}` |
 
 - `answer`/`summary` là Markdown. Chart có dạng `{"type": "bar"|"line"|"pie", "title", "x", "y", "data": [...]}`.
-- Agent **không lưu lịch sử**: backend lưu và gửi lại `history` mỗi lượt (agent dùng 10 lượt gần nhất).
+- Agent **không lưu lịch sử**: backend lưu và gửi lại `history` mỗi lượt (agent dùng 10 lượt gần nhất; tối đa 50 phần tử, mỗi `content` ≤ 8000 ký tự).
 - Dùng DB của backend thay cho SQLite: đặt `DATABASE_URL` với một user **chỉ có quyền SELECT** và có timeout truy vấn.
 
 ### Gọi từ ASP.NET
@@ -136,7 +136,7 @@ builder.Services.AddHttpClient("agent", c =>
 {
     c.BaseAddress = new Uri(builder.Configuration["Agent:BaseUrl"]!);   // http://localhost:8000
     c.DefaultRequestHeaders.Add("X-API-Key", builder.Configuration["Agent:ApiKey"]);
-    c.Timeout = TimeSpan.FromMinutes(3);
+    c.Timeout = TimeSpan.FromMinutes(4);   // agent tự dừng sau ~90 giây + 1 lượt gọi LLM
 });
 
 // Gọi thường

@@ -59,6 +59,32 @@ def test_stops_after_max_steps(fake_llm):
     assert done["answer"] == agent.GIVE_UP
 
 
+def test_stops_when_request_deadline_passes(monkeypatch):
+    script = iter([call("run_sql", i, query="SELECT 1 FROM sales") for i in range(10)])
+    monkeypatch.setattr(config, "get_llm", lambda: FakeLLM(messages=script, disable_streaming=True))
+    monkeypatch.setattr(config, "REQUEST_TIMEOUT_S", -1)
+    _, done = run()
+    assert done["answer"] == agent.TIMED_OUT
+    assert len(list(script)) == 9  # only the first LLM call ran
+
+
+def test_empty_final_answer_gets_fallback(fake_llm):
+    fake_llm([AIMessage("")])
+    _, done = run()
+    assert done["answer"] == agent.NO_ANSWER
+
+
+def test_large_result_is_trimmed_for_llm_but_chart_keeps_all_rows():
+    from app.tools import make_chart, run_sql
+
+    msg = run_sql.invoke({"type": "tool_call", "name": "run_sql", "id": "1", "args": {"query": "SELECT * FROM sales"}})
+    assert "50/200" in msg.content and msg.content.count('"InvoiceID"') == 50
+    by_day = 'SELECT "Date", SUM("Sales") AS "Sales" FROM sales GROUP BY "Date"'
+    chart = make_chart.invoke({"type": "tool_call", "name": "make_chart", "id": "2",
+                               "args": {"type": "line", "title": "t", "x": "Date", "y": "Sales", "query": by_day}})
+    assert len(chart.artifact["chart"]["data"]) == 200
+
+
 def test_history_is_trimmed_to_last_10_turns(monkeypatch):
     seen = []
 

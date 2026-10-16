@@ -74,6 +74,8 @@ def test_empty_configured_key_rejects_everything(monkeypatch):
     ("/chat", {"message": ""}),
     ("/chat", {"message": "x" * 2001}),
     ("/chat", {"message": "hi", "history": [{"role": "system", "content": "x"}]}),
+    ("/chat", {"message": "hi", "history": [{"role": "user", "content": "x" * 8001}]}),
+    ("/chat", {"message": "hi", "history": [{"role": "user", "content": "x"}] * 51}),
     ("/report", {"from": "2019-03-01", "to": "2019-01-01"}),
     ("/report", {"from": "not-a-date", "to": "2019-01-01"}),
 ])
@@ -102,12 +104,18 @@ def test_chat_llm_down(llm_down):
     assert r.status_code == 502 and r.json()["error"]["code"] == "LLM_ERROR"
 
 
-def test_chat_gemini_error_is_502(monkeypatch):
+@pytest.mark.parametrize("error", [
+    "quota",  # ChatGoogleGenerativeAIError
+    "timeout",  # raw httpx error the Gemini client does not wrap
+])
+def test_chat_gemini_errors_are_502(monkeypatch, error):
     from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
+
+    exc = ChatGoogleGenerativeAIError("quota exceeded") if error == "quota" else httpx.ConnectTimeout("timed out")
 
     class GeminiFailing(FakeLLM):
         def _generate(self, *args, **kwargs):
-            raise ChatGoogleGenerativeAIError("quota exceeded")
+            raise exc
 
     monkeypatch.setattr(config, "get_llm", lambda: GeminiFailing(messages=iter([]), disable_streaming=True))
     r = client.post("/chat", json={"message": "hi"}, headers=KEY)
