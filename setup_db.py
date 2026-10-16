@@ -7,11 +7,15 @@ See README "Dataset" for the business story and the patterns planted in it.
 import random
 from datetime import date, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pandas as pd
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 SEED = 42
+# Fixed ids so the demo DB accepts the same `scope` the backend sends in production.
+DEMO_TENANT_ID = UUID("00000000-0000-4000-8000-000000000001")
+DEMO_DATASET_ID = UUID("00000000-0000-4000-8000-0000000000d1")
 START, END = date(2024, 1, 1), date(2025, 12, 31)
 BASE_PER_DAY = 36
 
@@ -174,7 +178,13 @@ def build(db_path: Path, csv_path: Path | None = None, seed: int = SEED) -> pd.D
     if csv_path:
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(csv_path, index=False, encoding="utf-8-sig")  # BOM so Excel opens the Vietnamese text correctly
-    df.to_sql("fact_sales", create_engine(f"sqlite:///{Path(db_path).as_posix()}"), index=False, if_exists="replace")
+    engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")
+    with engine.begin() as conn:
+        conn.execute(text("DROP VIEW IF EXISTS current_sales"))
+    df.to_sql("fact_sales", engine, index=False, if_exists="replace")
+    with engine.begin() as conn:
+        # Same shape as the backend's current_sales view, with every row in the one demo dataset.
+        conn.execute(text(f"CREATE VIEW current_sales AS SELECT '{DEMO_DATASET_ID}' AS dataset_id, {', '.join(COLUMNS)} FROM fact_sales"))
     return df
 
 

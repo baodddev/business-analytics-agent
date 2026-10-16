@@ -13,6 +13,8 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///business_data.db")
 ALLOWED_TABLES = {t.strip().lower() for t in os.getenv("ALLOWED_TABLES", "fact_sales").split(",") if t.strip()}
 AGENT_API_KEY = os.getenv("AGENT_API_KEY", "")
+# View the scope CTE reads: dataset_id + the business columns of current dataset versions (see db.scoped_sql).
+SCOPE_VIEW = os.getenv("SCOPE_VIEW", "current_sales")
 MAX_ROWS = 200  # rows a query may return (charts use all of them)
 LLM_ROWS = 50  # rows of a query result put into the LLM context
 MAX_STEPS = 8

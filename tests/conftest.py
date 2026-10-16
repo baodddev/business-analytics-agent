@@ -1,6 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -19,7 +20,10 @@ os.environ.update(
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
 
-from app import config  # noqa: E402
+from app import config, db  # noqa: E402
+
+DEMO = db.Scope(setup_db.DEMO_TENANT_ID, (setup_db.DEMO_DATASET_ID,))  # the whole demo table
+OTHER = db.Scope(setup_db.DEMO_TENANT_ID, (UUID(int=7),))  # a dataset with no rows
 
 
 class FakeLLM(GenericFakeChatModel):

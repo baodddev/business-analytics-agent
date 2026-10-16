@@ -1,5 +1,8 @@
 """The planted business patterns the eval set and the demo rely on."""
+import sqlite3
+
 import setup_db
+from app import db
 from tests.conftest import SALES
 
 df = SALES.assign(month=SALES.txn_date.str[:7], year=SALES.txn_date.str[:4], gp=SALES.revenue - SALES.cost)
@@ -42,3 +45,9 @@ def test_marketplace_share_grows():
 
 def test_tet_month_is_the_peak():
     assert df.groupby("month").revenue.sum().idxmax() == "2025-01"
+
+
+def test_demo_view_exposes_scoped_columns(tmp_path):
+    setup_db.build(tmp_path / "x.db")
+    cols = [r[1] for r in sqlite3.connect(tmp_path / "x.db").execute("PRAGMA table_info(current_sales)")]
+    assert cols == ["dataset_id", *db.SCOPED_COLUMNS]
