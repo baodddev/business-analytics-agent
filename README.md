@@ -107,6 +107,27 @@ docker run -p 8000:8000 --env-file .env ba-agent
 
 Nếu LLM chạy trên máy host, trong `OPENAI_BASE_URL` dùng `host.docker.internal` thay cho `localhost`.
 
+### 8. Chạy với Postgres
+
+Khi gắn vào DB của backend ProfitBrain, agent đăng nhập bằng role chỉ đọc `profitbrain_agent` và đọc view `current_sales`. Role và view được tạo theo thiết kế tích hợp (mục 4.1).
+
+```env
+DATABASE_URL=postgresql+psycopg://profitbrain_agent:<mật-khẩu>@<host>:5432/<db>
+ALLOWED_TABLES=fact_sales
+```
+
+Mỗi truy vấn chạy trong một transaction có `SET LOCAL app.tenant_id`, nên RLS của backend tự lọc theo tenant; agent chỉ thấy dataset nằm trong `scope` của request. Vì vậy trên Postgres, mọi request `/chat`, `/chat/stream`, `/report` **bắt buộc** có `scope`.
+
+Test tích hợp trên Postgres thật (cần Docker):
+
+```bash
+docker compose -f tests_pg/docker-compose.yml up -d --wait
+pytest tests_pg
+docker compose -f tests_pg/docker-compose.yml down -v
+```
+
+`tests_pg/init.sql` dựng lại schema, RLS và role giống backend. Lệnh `pytest` thường chỉ chạy bộ test SQLite trong `tests/`.
+
 ### Lỗi thường gặp
 
 | Hiện tượng | Cách xử lý |
