@@ -1,6 +1,7 @@
 import json
 import logging
 import secrets
+import time
 from datetime import date
 from typing import Literal
 from uuid import UUID
@@ -35,6 +36,18 @@ def require_api_key(x_api_key: str = Header("")):
 
 app = FastAPI(title="Business Analytics Agent")
 protected = [Depends(require_api_key)]
+
+
+@app.middleware("http")
+async def _log_request(request: Request, call_next):
+    # One line per request with the backend's trace id, to follow a question across API -> agent logs.
+    # For SSE this measures until headers are sent; the "chat ..." line from stream_chat has the full latency.
+    started = time.monotonic()
+    response = await call_next(request)
+    trace = request.headers.get("traceparent") or request.headers.get("x-request-id") or "-"
+    log.info("request method=%s path=%s status=%d ms=%d trace=%s", request.method, request.url.path,
+             response.status_code, (time.monotonic() - started) * 1000, trace)
+    return response
 
 
 @app.exception_handler(ApiError)

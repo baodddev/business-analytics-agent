@@ -183,3 +183,9 @@ def test_report_with_scope(fake_llm):
     fake_llm([])  # empty dataset -> no LLM call
     r = client.post("/report", json={"from": "2025-01-01", "to": "2025-03-31", "scope": EMPTY_SCOPE}, headers=KEY)
     assert r.status_code == 200 and r.json()["kpis"]["orders"] == 0
+
+
+def test_request_log_has_trace_id(caplog):
+    with caplog.at_level("INFO"):
+        client.get("/health", headers={"traceparent": "00-abc-def-01"})
+    assert any("trace=00-abc-def-01" in m and "path=/health" in m for m in caplog.messages)
