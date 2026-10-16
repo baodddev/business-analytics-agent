@@ -3,6 +3,7 @@ import logging
 import secrets
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -72,15 +73,33 @@ class Turn(BaseModel):
     content: str = Field(max_length=8000)  # assistant turns can be long Markdown answers
 
 
+class ScopeIn(BaseModel):
+    tenant_id: UUID
+    # Exactly one dataset for now: summing several datasets could double-count overlapping uploads.
+    dataset_ids: list[UUID] = Field(min_length=1, max_length=1)
+
+    def to_scope(self) -> db.Scope:
+        return db.Scope(self.tenant_id, tuple(self.dataset_ids))
+
+
+def _scope(s: ScopeIn | None) -> db.Scope | None:
+    # On Postgres an unscoped query would hit RLS with no tenant and silently return nothing.
+    if s is None and db.DIALECT == "postgres":
+        raise ApiError(400, "INVALID_INPUT", "scope là bắt buộc")
+    return s.to_scope() if s else None
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[Turn] = Field(default=[], max_length=50)  # agent only uses the last 20 messages
+    scope: ScopeIn | None = None
 
 
 class ReportRequest(BaseModel):
     from_: date = Field(alias="from")
     to: date
     region: str | None = None
+    scope: ScopeIn | None = None
 
     @model_validator(mode="after")
     def _ordered(self):
@@ -100,18 +119,19 @@ def health():
 
 @app.post("/chat", dependencies=protected)
 def chat(req: ChatRequest):
-    *_, (_, done) = agent.stream_chat(req.message, [t.model_dump() for t in req.history])
+    *_, (_, done) = agent.stream_chat(req.message, [t.model_dump() for t in req.history], _scope(req.scope))
     return done
 
 
 @app.post("/chat/stream", dependencies=protected)
 def chat_stream(req: ChatRequest):
     history = [t.model_dump() for t in req.history]
+    scope = _scope(req.scope)  # before streaming starts, so a missing scope is a plain 400
 
     def sse():
         # Headers are already sent once streaming starts, so failures become an `error` event.
         try:
-            for event, data in agent.stream_chat(req.message, history):
+            for event, data in agent.stream_chat(req.message, history, scope):
                 yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         except Exception as e:
             log.exception("stream failed")
@@ -123,4 +143,4 @@ def chat_stream(req: ChatRequest):
 
 @app.post("/report", dependencies=protected)
 def make_report(req: ReportRequest):
-    return report.build_report(req.from_, req.to, req.region)
+    return report.build_report(req.from_, req.to, req.region, _scope(req.scope))

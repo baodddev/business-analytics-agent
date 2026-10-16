@@ -121,14 +121,15 @@ Mọi endpoint trừ `/health` cần header `X-API-Key`. Lỗi luôn có dạng 
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}]}` | `{"answer", "charts", "sql", "usage"}`; `usage` = `{steps, latency_ms, input_tokens, output_tokens}` |
+| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}], "scope": {...}}` | `{"answer", "charts", "sql", "usage"}`; `usage` = `{steps, latency_ms, input_tokens, output_tokens}` |
 | `POST /chat/stream` | như `/chat` | SSE: `step`, `token`, `chart`, `done` (= response `/chat`), `error` |
-| `POST /report` | `{"from": "2025-01-01", "to": "2025-12-31", "region": null}` | `{"period", "kpis", "sections", "summary"}`; `kpis` = `{revenue, gross_profit, gross_margin_pct, orders, units, discount, avg_order_value}` |
+| `POST /report` | `{"from": "2025-01-01", "to": "2025-12-31", "region": null, "scope": {...}}` | `{"period", "kpis", "sections", "summary"}`; `kpis` = `{revenue, gross_profit, gross_margin_pct, orders, units, discount, avg_order_value}` |
 | `GET /health` | | `{"status": "ok", "db": "ok"}` |
 
 - `answer`/`summary` là Markdown. Chart có dạng `{"type": "bar"|"line"|"pie", "title", "x", "y", "data": [...]}`.
 - Agent **không lưu lịch sử**: backend lưu và gửi lại `history` mỗi lượt (agent dùng 10 lượt gần nhất; tối đa 50 phần tử, mỗi `content` ≤ 8000 ký tự).
-- Dùng DB của backend thay cho SQLite: đặt `DATABASE_URL` với một user **chỉ có quyền SELECT** và có timeout truy vấn.
+- `scope` = `{"tenant_id": "<uuid>", "dataset_ids": ["<uuid>"]}` (đúng 1 dataset): agent chỉ đọc dữ liệu của dataset đó, trong tenant đó. **Bắt buộc khi chạy trên Postgres** (thiếu → `400 INVALID_INPUT`); với SQLite demo có thể bỏ trống, hoặc dùng `tenant_id` `00000000-0000-4000-8000-000000000001` và dataset `00000000-0000-4000-8000-0000000000d1`.
+- Dùng DB của backend thay cho SQLite: xem mục [Chạy với Postgres](#chạy-với-postgres).
 
 ## Dataset
 

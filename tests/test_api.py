@@ -1,4 +1,5 @@
 import json
+from uuid import UUID
 
 import httpx
 import openai
@@ -9,10 +10,13 @@ from sqlalchemy.exc import OperationalError
 
 from app import config, db
 from app.main import app
+import setup_db
 from tests.conftest import FakeLLM
 
 client = TestClient(app, raise_server_exceptions=False)
 KEY = {"X-API-Key": "test-key"}
+SCOPE = {"tenant_id": str(setup_db.DEMO_TENANT_ID), "dataset_ids": [str(setup_db.DEMO_DATASET_ID)]}
+EMPTY_SCOPE = {**SCOPE, "dataset_ids": [str(UUID(int=7))]}  # a dataset with no rows
 BY_REGION = "SELECT region, SUM(revenue) AS revenue FROM fact_sales GROUP BY region"
 
 
@@ -148,3 +152,34 @@ def test_report(fake_llm):
 def test_report_db_down(db_down):
     r = client.post("/report", json={"from": "2025-01-01", "to": "2025-03-31", "region": "Miền Trung"}, headers=KEY)
     assert r.status_code == 503 and r.json()["error"]["code"] == "DB_ERROR"
+
+
+@pytest.mark.parametrize("scope", [
+    {"tenant_id": "not-a-uuid", "dataset_ids": [SCOPE["dataset_ids"][0]]},
+    {"tenant_id": SCOPE["tenant_id"], "dataset_ids": []},
+    {"tenant_id": SCOPE["tenant_id"], "dataset_ids": [SCOPE["dataset_ids"][0]] * 2},
+])
+def test_invalid_scope(scope):
+    r = client.post("/chat", json={"message": "hi", "scope": scope}, headers=KEY)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_scope_required_on_postgres(monkeypatch):
+    monkeypatch.setattr(db, "DIALECT", "postgres")
+    for path, body in [("/chat", {"message": "hi"}), ("/chat/stream", {"message": "hi"}),
+                       ("/report", {"from": "2025-01-01", "to": "2025-01-31"})]:
+        r = client.post(path, json=body, headers=KEY)
+        assert r.status_code == 400 and r.json()["error"]["message"] == "scope là bắt buộc"
+
+
+@pytest.mark.parametrize("scope,points", [(SCOPE, 3), (EMPTY_SCOPE, 0)])
+def test_chat_with_scope(fake_llm, scope, points):
+    fake_llm(script())
+    r = client.post("/chat", json={"message": "Khu vực nào doanh thu cao nhất?", "scope": scope}, headers=KEY)
+    assert r.status_code == 200 and len(r.json()["charts"][0]["data"]) == points
+
+
+def test_report_with_scope(fake_llm):
+    fake_llm([])  # empty dataset -> no LLM call
+    r = client.post("/report", json={"from": "2025-01-01", "to": "2025-03-31", "scope": EMPTY_SCOPE}, headers=KEY)
+    assert r.status_code == 200 and r.json()["kpis"]["orders"] == 0
