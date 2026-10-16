@@ -59,6 +59,8 @@ AGENT_API_KEY=dat-mot-chuoi-bi-mat
 
 `AGENT_API_KEY` là secret mà backend ASP.NET phải gửi trong header `X-API-Key`. Để trống thì mọi request đều bị từ chối.
 
+Đặt `LLM_PROVIDER=fake` để chạy với LLM giả không cần mạng hay API key (mỗi câu hỏi: chạy 1 câu SQL đếm giao dịch rồi trả lời theo kết quả; `/report` trả nhận xét cố định). Dùng cho test tích hợp với backend và load test.
+
 ### 4. Chạy service
 
 ```bash

@@ -8,6 +8,8 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai._common import GoogleGenerativeAIError
 from langchain_openai import ChatOpenAI
 
+from app.fake_llm import ScriptedLLM
+
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///business_data.db")
@@ -29,6 +31,8 @@ LLM_ERRORS = (openai.APIError, GoogleGenerativeAIError, genai_errors.APIError, h
 
 
 def get_llm():
+    if os.getenv("LLM_PROVIDER") == "fake":  # read per call so tests can switch it with monkeypatch.setenv
+        return ScriptedLLM()
     if "generativelanguage.googleapis.com" in os.getenv("OPENAI_BASE_URL", ""):
         # Gemini 3+ rejects tool calls sent back without their thought_signature, which the OpenAI-compatible client drops.
         # max_retries here is google-genai's total `attempts` (not retries): 4 = 1 try + 3 retries with backoff,
