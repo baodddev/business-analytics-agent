@@ -6,7 +6,7 @@ from sqlglot import exp
 SAFE_FUNCTIONS = {"julianday", "strftime", "age", "make_date", "date_part", "to_date", "now"}
 
 
-def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
+def guard(sql: str, allowed: set[str], dialect: str, max_rows: int, reserved: set[str] = frozenset()) -> str:
     """Return a safe, row-limited version of `sql`, or raise ValueError explaining why it is rejected."""
     try:
         statements = [s for s in sqlglot.parse(sql, read=dialect) if s is not None]
@@ -19,6 +19,10 @@ def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
         raise ValueError("Chỉ cho phép câu lệnh SELECT.")
 
     ctes = {cte.alias_or_name.lower() for cte in query.find_all(exp.CTE)}
+    # A CTE named like a real table/view would shadow it: inside WITH RECURSIVE even the prepended scope CTE
+    # would read the LLM's rows instead of current_sales.
+    if shadowed := ctes & (allowed | reserved):
+        raise ValueError(f"Không được đặt tên CTE trùng tên bảng: {', '.join(sorted(shadowed))}.")
     tables = {t.name.lower() for t in query.find_all(exp.Table)} - ctes
     denied = tables - allowed
     if denied:
@@ -33,4 +37,5 @@ def guard(sql: str, allowed: set[str], dialect: str, max_rows: int) -> str:
     n = limit.expression if limit else None
     if not (isinstance(n, exp.Literal) and n.is_int and int(n.this) <= max_rows):
         query = query.limit(max_rows)
-    return query.sql(dialect=dialect)
+    # comments=False: a leading comment would land between the prepended scope CTE and the query's own WITH.
+    return query.sql(dialect=dialect, comments=False)

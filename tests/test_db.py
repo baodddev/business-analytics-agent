@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -59,3 +60,20 @@ def test_date_params_bind_on_sqlite():
 
 def test_rows_are_json_plain():
     assert db._plain(Decimal("1.50")) == 1.5 and db._plain(date(2025, 1, 2)) == "2025-01-02" and db._plain("x") == "x"
+
+
+def test_non_json_values_become_strings():  # e.g. Postgres interval from age(), uuid, bytea
+    assert db._plain(timedelta(days=2)) == str(timedelta(days=2))
+    assert db._plain(UUID(int=1)) == str(UUID(int=1))
+    assert db._plain(True) is True and db._plain(None) is None and db._plain(3) == 3
+
+
+def test_leading_comment_before_with_still_runs():
+    sql = "-- ghi chú của LLM\nWITH t AS (SELECT region FROM fact_sales) SELECT COUNT(DISTINCT region) AS n FROM t"
+    assert db.safe_query(sql, scope=DEMO)[1] == [{"n": 3}]
+
+
+def test_llm_cannot_shadow_the_scope_view():
+    sql = "WITH RECURSIVE current_sales(region) AS (SELECT 'EVIL') SELECT region FROM fact_sales"
+    with pytest.raises(ValueError):
+        db.safe_query(sql, scope=DEMO)

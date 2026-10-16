@@ -50,7 +50,8 @@ def _plain(v):
         return float(v)
     if isinstance(v, (date, datetime)):
         return v.isoformat()
-    return v
+    # Anything else JSON can't hold (interval from age(), uuid, bytea...) would crash the SSE json.dumps.
+    return v if v is None or isinstance(v, (str, int, float, bool, list, dict)) else str(v)
 
 
 def run_query(sql: str, params: dict | None = None, scope: Scope | None = None) -> list[dict]:
@@ -73,5 +74,5 @@ def run_query(sql: str, params: dict | None = None, scope: Scope | None = None) 
 
 def safe_query(sql: str, scope: Scope | None = None, max_rows: int = config.MAX_ROWS) -> tuple[str, list[dict]]:
     """Guard an untrusted (LLM-written) query, run it in `scope`, and return (guarded_sql, rows)."""
-    safe = guard(sql, config.ALLOWED_TABLES, DIALECT, max_rows)
+    safe = guard(sql, config.ALLOWED_TABLES, DIALECT, max_rows, reserved={config.SCOPE_VIEW.lower()})
     return safe, run_query(safe, scope=scope)

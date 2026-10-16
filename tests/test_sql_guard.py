@@ -70,3 +70,12 @@ def test_rejects_unsafe_functions_and_qualified_tables(sql, dialect):
 ])
 def test_allows_common_analytics_functions(sql, dialect):
     g(sql, dialect)
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH sales AS (SELECT 1 AS x) SELECT * FROM sales",
+    "WITH RECURSIVE current_sales(x) AS (SELECT 1) SELECT * FROM sales",
+])
+def test_rejects_cte_named_like_a_real_table(sql):
+    with pytest.raises(ValueError):
+        guard(sql, ALLOWED, "postgres", 200, reserved={"current_sales"})

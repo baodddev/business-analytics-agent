@@ -83,3 +83,12 @@ def test_chat_stream_on_postgres():
 def test_postgres_requires_scope():
     r = client.post("/chat", json={"message": "x"}, headers=KEY)
     assert r.status_code == 400
+
+
+def test_interval_column_charts():  # age() returns an interval (timedelta); used to crash the SSE json.dumps
+    msg = make_chart.invoke(
+        {"type": "tool_call", "name": "make_chart", "id": "1", "args": {
+            "type": "bar", "title": "t", "x": "region", "y": "a",
+            "query": "SELECT region, age(DATE '2025-01-01', MIN(txn_date)) AS a FROM fact_sales GROUP BY region"}},
+        config={"configurable": {"scope": A}})
+    json.dumps(msg.artifact["chart"])
