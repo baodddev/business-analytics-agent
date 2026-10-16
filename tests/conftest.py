@@ -2,19 +2,16 @@ import os
 import tempfile
 from pathlib import Path
 
-import pandas as pd
 import pytest
-from sqlalchemy import create_engine
 
-ROOT = Path(__file__).resolve().parent.parent
-CSV = ROOT / "data" / "SuperMarketAnalysis.csv"
+import setup_db
 
 # Must run before any `app` import: app.config reads these at import time.
 _db = Path(tempfile.mkdtemp()) / "test.db"
-pd.read_csv(CSV).to_sql("sales", create_engine(f"sqlite:///{_db}"), index=False)
+SALES = setup_db.build(_db)
 os.environ.update(
     DATABASE_URL=f"sqlite:///{_db.as_posix()}",
-    ALLOWED_TABLES="sales",
+    ALLOWED_TABLES="fact_sales",
     AGENT_API_KEY="test-key",
     OPENAI_API_KEY="unused",
     OPENAI_MODEL="unused",
@@ -34,7 +31,7 @@ class FakeLLM(GenericFakeChatModel):
 
 @pytest.fixture
 def sales_df():
-    return pd.read_csv(CSV)
+    return SALES.copy()
 
 
 @pytest.fixture

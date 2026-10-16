@@ -35,13 +35,13 @@ pip install -r requirements.txt
 
 ### 2. Dữ liệu
 
-Dataset mẫu (Supermarket Sales, Kaggle) không nằm trong repo. Tải về, đặt tại `data/SuperMarketAnalysis.csv`, rồi nạp vào SQLite:
-
 ```bash
 python setup_db.py
 ```
 
-Kết quả: file `business_data.db` với bảng `sales` (1000 dòng).
+Lệnh này sinh dataset mô phỏng (xem mục [Dataset](#dataset)) và tạo ra:
+- `business_data.db`: SQLite, bảng `fact_sales` khoảng 31.600 dòng.
+- `data/sales.csv`: cùng dữ liệu, có thể upload thẳng vào ProfitBrain. Tên cột trùng với các trường chuẩn của `fact_sales` nên bước map cột là 1-1.
 
 ### 3. Cấu hình
 
@@ -53,7 +53,7 @@ OPENAI_BASE_URL=<base-url-tương-thích-openai>
 OPENAI_MODEL=<model-id>
 
 DATABASE_URL=sqlite:///business_data.db
-ALLOWED_TABLES=sales
+ALLOWED_TABLES=fact_sales
 AGENT_API_KEY=dat-mot-chuoi-bi-mat
 ```
 
@@ -73,7 +73,7 @@ Thử bằng Python:
 ```python
 import httpx
 r = httpx.post("http://localhost:8000/chat",
-               json={"message": "Chi nhánh nào có doanh thu cao nhất năm 2020?"},
+               json={"message": "Khu vực nào có doanh thu cao nhất năm 2025?"},
                headers={"X-API-Key": "dat-mot-chuoi-bi-mat"}, timeout=300)
 print(r.json()["answer"])
 ```
@@ -84,7 +84,7 @@ print(r.json()["answer"])
 pytest
 ```
 
-Test dùng LLM giả nên không cần LLM provider, nhưng cần file `data/SuperMarketAnalysis.csv`.
+Test dùng LLM giả nên không cần LLM provider. DB test được sinh lại từ `setup_db.py`.
 
 ### 6. Đánh giá độ chính xác với LLM thật
 
@@ -92,7 +92,9 @@ Test dùng LLM giả nên không cần LLM provider, nhưng cần file `data/Sup
 python -m evals.run
 ```
 
-Hỏi 15 câu trong `evals/questions.json`, so với đáp án tính bằng SQL, in tỉ lệ đúng. Dùng để so sánh các model.
+Hỏi 53 câu trong `evals/questions.json`, chia 8 nhóm: `co_ban`, `loc`, `xep_hang`, `thoi_gian`, `phai_sinh` (biên lợi nhuận, tỉ trọng, tăng trưởng), `nhieu_luot` (câu hỏi nối tiếp), `bieu_do` (phải trả về biểu đồ), `ngoai_pham_vi` (phải từ chối, có cả prompt injection). Đáp án số được tính bằng SQL trên DB và chấp nhận sai số 1%, đọc được cả dạng "233,1 tỷ".
+
+Kết quả in ra: tỉ lệ đúng theo từng nhóm, độ trễ trung bình, token trung bình mỗi câu. Chi tiết từng câu được lưu vào `evals/results/<model>-<thời gian>.json` để so sánh giữa các model hoặc giữa các phiên bản prompt.
 
 ### 7. Chạy bằng Docker (tuỳ chọn)
 
@@ -107,8 +109,8 @@ Nếu LLM chạy trên máy host, trong `OPENAI_BASE_URL` dùng `host.docker.int
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `FileNotFoundError: data/SuperMarketAnalysis.csv` | Chưa tải dataset (bước 2) |
 | `/health` trả `503` | Chưa chạy `python setup_db.py`, hoặc `DATABASE_URL` sai |
+| `Không được truy cập bảng: fact_sales` | `.env` cũ còn `ALLOWED_TABLES=sales`, đổi thành `fact_sales` |
 | `401 UNAUTHORIZED` | Thiếu header `X-API-Key` hoặc khác `AGENT_API_KEY` trong `.env` |
 | `502 LLM_ERROR` | LLM provider không truy cập được, sai `OPENAI_BASE_URL`/`OPENAI_MODEL`, hoặc API key sai |
 | Câu trả lời chứa `{"name": "run_sql", ...}` hoặc số liệu sai | Model không hỗ trợ tool-calling tốt. Đổi model và kiểm tra lại bằng `python -m evals.run` |
@@ -119,14 +121,41 @@ Mọi endpoint trừ `/health` cần header `X-API-Key`. Lỗi luôn có dạng 
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}]}` | `{"answer", "charts", "sql", "usage"}` |
+| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}]}` | `{"answer", "charts", "sql", "usage"}`; `usage` = `{steps, latency_ms, input_tokens, output_tokens}` |
 | `POST /chat/stream` | như `/chat` | SSE: `step`, `token`, `chart`, `done` (= response `/chat`), `error` |
-| `POST /report` | `{"from": "2019-01-01", "to": "2019-12-31", "branch": null}` | `{"period", "kpis", "sections", "summary"}` |
+| `POST /report` | `{"from": "2025-01-01", "to": "2025-12-31", "region": null}` | `{"period", "kpis", "sections", "summary"}`; `kpis` = `{revenue, gross_profit, gross_margin_pct, orders, units, discount, avg_order_value}` |
 | `GET /health` | | `{"status": "ok", "db": "ok"}` |
 
 - `answer`/`summary` là Markdown. Chart có dạng `{"type": "bar"|"line"|"pie", "title", "x", "y", "data": [...]}`.
 - Agent **không lưu lịch sử**: backend lưu và gửi lại `history` mỗi lượt (agent dùng 10 lượt gần nhất; tối đa 50 phần tử, mỗi `content` ≤ 8000 ký tự).
 - Dùng DB của backend thay cho SQLite: đặt `DATABASE_URL` với một user **chỉ có quyền SELECT** và có timeout truy vấn.
+
+## Dataset
+
+Dữ liệu mô phỏng chuỗi bán lẻ điện máy tại Việt Nam, từ 01/01/2024 đến 31/12/2025, sinh tất định bằng `setup_db.py` (seed 42: chạy lại luôn ra đúng dữ liệu cũ, nên đáp án eval không đổi).
+
+| Cột | Ý nghĩa |
+|---|---|
+| `txn_date` | Ngày giao dịch (`YYYY-MM-DD`) |
+| `product_code`, `product_name`, `category` | 37 sản phẩm, 7 danh mục: Tivi, Tủ lạnh, Máy giặt, Điều hòa, Điện thoại, Laptop, Gia dụng nhỏ |
+| `region` | Miền Bắc, Miền Trung, Miền Nam |
+| `channel` | Cửa hàng, Website, Sàn TMĐT, Đại lý |
+| `customer_segment` | Cá nhân, Khách hàng thân thiết, Doanh nghiệp |
+| `quantity` | Số lượng. Khách doanh nghiệp mua laptop và điều hòa theo lô 2–10 chiếc |
+| `revenue` | Doanh thu (VND) = giá niêm yết × số lượng − chiết khấu |
+| `cost` | Giá vốn (VND); biên lợi nhuận khác nhau theo danh mục (điện thoại khoảng 4%, gia dụng nhỏ khoảng 31%) |
+| `discount` | Chiết khấu (VND), tuỳ theo kênh; khách thân thiết được giảm thêm 2% |
+
+Mỗi dòng là một giao dịch của một sản phẩm. Ràng buộc toàn vẹn được kiểm tra mỗi lần sinh dữ liệu (`_check`): không có giá trị rỗng, số tiền dương, `revenue + discount = giá niêm yết × quantity`, mỗi mã sản phẩm chỉ ứng với một tên và một danh mục.
+
+Các mẫu hình được cài sẵn để agent phát hiện và để demo. Mỗi mẫu đều có test giữ lại trong `tests/test_dataset.py`:
+- Doanh thu 2025 tăng khoảng 11% so với 2024.
+- Mùa Tết: 3 tuần trước Tết doanh thu tăng mạnh (nhất là Tivi, Tủ lạnh), tuần Tết gần như nghỉ bán. Tháng 01/2025 là tháng cao nhất.
+- Điều hòa bán chạy từ tháng 4 đến tháng 7; laptop tăng vào tháng 8 (mùa tựu trường).
+- Ngày sale 11/11, 12/12 và Black Friday: kênh Sàn TMĐT tăng vọt và chiết khấu sâu hơn. Tỉ trọng Sàn TMĐT tăng từ 18% lên 28%.
+- iPhone 17 bán từ 19/09/2025, kéo doanh số iPhone 16 giảm.
+- Bất thường: doanh thu Miền Trung tháng 10/2025 giảm khoảng 77% (bão lũ).
+- Bất thường: `TV-SS43` (Samsung 43" đời 2023) xả kho từ 01/10/2025 với giá giảm 30%, bán dưới giá vốn nên lợi nhuận gộp âm.
 
 ### Gọi từ ASP.NET
 

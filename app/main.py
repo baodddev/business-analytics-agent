@@ -80,7 +80,7 @@ class ChatRequest(BaseModel):
 class ReportRequest(BaseModel):
     from_: date = Field(alias="from")
     to: date
-    branch: str | None = None
+    region: str | None = None
 
     @model_validator(mode="after")
     def _ordered(self):
@@ -123,4 +123,4 @@ def chat_stream(req: ChatRequest):
 
 @app.post("/report", dependencies=protected)
 def make_report(req: ReportRequest):
-    return report.build_report(req.from_, req.to, req.branch)
+    return report.build_report(req.from_, req.to, req.region)

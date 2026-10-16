@@ -11,7 +11,7 @@ from langchain_openai import ChatOpenAI
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///business_data.db")
-ALLOWED_TABLES = {t.strip().lower() for t in os.getenv("ALLOWED_TABLES", "sales").split(",") if t.strip()}
+ALLOWED_TABLES = {t.strip().lower() for t in os.getenv("ALLOWED_TABLES", "fact_sales").split(",") if t.strip()}
 AGENT_API_KEY = os.getenv("AGENT_API_KEY", "")
 MAX_ROWS = 200  # rows a query may return (charts use all of them)
 LLM_ROWS = 50  # rows of a query result put into the LLM context
@@ -38,4 +38,5 @@ def get_llm():
         api_key=os.environ["OPENAI_API_KEY"],
         timeout=LLM_TIMEOUT_S,
         max_retries=2,
+        stream_usage=True,  # the graph streams, and token counts only arrive in streamed responses when asked for
     )

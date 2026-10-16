@@ -1,17 +1,17 @@
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app import agent, config, db
-from tests.conftest import FakeLLM
+from tests.conftest import SALES, FakeLLM
 
 
 def call(name, i, **args):
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call_{i}"}])
 
 
-BY_BRANCH = 'SELECT "Branch", SUM("Sales") AS "Sales" FROM sales GROUP BY "Branch"'
+BY_REGION = "SELECT region, SUM(revenue) AS revenue FROM fact_sales GROUP BY region"
 
 
-def run(message="Doanh thu theo chi nhánh?", history=()):
+def run(message="Doanh thu theo khu vực?", history=()):
     events = list(agent.stream_chat(message, list(history)))
     assert events[-1][0] == "done"
     return events, events[-1][1]
@@ -19,15 +19,16 @@ def run(message="Doanh thu theo chi nhánh?", history=()):
 
 def test_query_then_chart_then_answer(fake_llm):
     fake_llm([
-        call("run_sql", 1, query=BY_BRANCH),
-        call("make_chart", 2, type="bar", title="Doanh thu theo chi nhánh", x="Branch", y="Sales", query=BY_BRANCH),
-        AIMessage("Chi nhánh **Alex** dẫn đầu."),
+        call("run_sql", 1, query=BY_REGION),
+        call("make_chart", 2, type="bar", title="Doanh thu theo khu vực", x="region", y="revenue", query=BY_REGION),
+        AIMessage("**Miền Bắc** dẫn đầu.", usage_metadata={"input_tokens": 900, "output_tokens": 40, "total_tokens": 940}),
     ])
     events, done = run()
-    assert done["answer"] == "Chi nhánh **Alex** dẫn đầu."
+    assert done["answer"] == "**Miền Bắc** dẫn đầu."
     assert len(done["sql"]) == 2 and done["sql"][0].endswith("LIMIT 200")
     assert len(done["charts"]) == 1 and len(done["charts"][0]["data"]) == 3
     assert done["usage"]["steps"] == 2
+    assert (done["usage"]["input_tokens"], done["usage"]["output_tokens"]) == (900, 40)
     kinds = [e for e, _ in events]
     assert kinds.count("step") == 2 and "chart" in kinds
 
@@ -41,26 +42,26 @@ def test_answer_given_as_content_blocks_becomes_text(fake_llm):
 
 
 def test_blocked_sql_goes_back_to_llm(fake_llm):
-    fake_llm([call("run_sql", 1, query="DROP TABLE sales"), AIMessage("Không thể thực hiện.")])
+    fake_llm([call("run_sql", 1, query="DROP TABLE fact_sales"), AIMessage("Không thể thực hiện.")])
     _, done = run()
     assert done["sql"] == [] and done["answer"] == "Không thể thực hiện."
-    assert db.run_query("SELECT COUNT(*) AS n FROM sales") == [{"n": 1000}]
+    assert db.run_query("SELECT COUNT(*) AS n FROM fact_sales") == [{"n": len(SALES)}]
 
 
 def test_chart_with_unknown_column_is_an_error_for_llm(fake_llm):
-    fake_llm([call("make_chart", 1, type="bar", title="t", x="Nope", y="Sales", query=BY_BRANCH), AIMessage("ok")])
+    fake_llm([call("make_chart", 1, type="bar", title="t", x="Nope", y="revenue", query=BY_REGION), AIMessage("ok")])
     _, done = run()
     assert done["charts"] == [] and done["answer"] == "ok"
 
 
 def test_stops_after_max_steps(fake_llm):
-    fake_llm([call("run_sql", i, query="SELECT 1 FROM sales") for i in range(50)])
+    fake_llm([call("run_sql", i, query="SELECT 1 FROM fact_sales") for i in range(50)])
     _, done = run()
     assert done["answer"] == agent.GIVE_UP
 
 
 def test_stops_when_request_deadline_passes(monkeypatch):
-    script = iter([call("run_sql", i, query="SELECT 1 FROM sales") for i in range(10)])
+    script = iter([call("run_sql", i, query="SELECT 1 FROM fact_sales") for i in range(10)])
     monkeypatch.setattr(config, "get_llm", lambda: FakeLLM(messages=script, disable_streaming=True))
     monkeypatch.setattr(config, "REQUEST_TIMEOUT_S", -1)
     _, done = run()
@@ -77,11 +78,11 @@ def test_empty_final_answer_gets_fallback(fake_llm):
 def test_large_result_is_trimmed_for_llm_but_chart_keeps_all_rows():
     from app.tools import make_chart, run_sql
 
-    msg = run_sql.invoke({"type": "tool_call", "name": "run_sql", "id": "1", "args": {"query": "SELECT * FROM sales"}})
-    assert "50/200" in msg.content and msg.content.count('"InvoiceID"') == 50
-    by_day = 'SELECT "Date", SUM("Sales") AS "Sales" FROM sales GROUP BY "Date"'
+    msg = run_sql.invoke({"type": "tool_call", "name": "run_sql", "id": "1", "args": {"query": "SELECT * FROM fact_sales"}})
+    assert "50/200" in msg.content and msg.content.count('"product_code"') == 50
+    by_day = "SELECT txn_date, SUM(revenue) AS revenue FROM fact_sales GROUP BY txn_date"
     chart = make_chart.invoke({"type": "tool_call", "name": "make_chart", "id": "2",
-                               "args": {"type": "line", "title": "t", "x": "Date", "y": "Sales", "query": by_day}})
+                               "args": {"type": "line", "title": "t", "x": "txn_date", "y": "revenue", "query": by_day}})
     assert len(chart.artifact["chart"]["data"]) == 200
 
 
