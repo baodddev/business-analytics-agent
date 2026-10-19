@@ -4,7 +4,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app.report import build_report
-from tests.conftest import OTHER
+from tests.conftest import DEMO, OTHER
 
 
 def expected(df, start, end, region=None):
@@ -17,7 +17,7 @@ def expected(df, start, end, region=None):
 @pytest.mark.parametrize("start,end,region", [("2024-01-01", "2024-12-31", None), ("2025-10-01", "2025-10-31", "Miền Trung")])
 def test_kpis_match_pandas(fake_llm, sales_df, start, end, region):
     fake_llm([AIMessage("## Nhận xét\n- ...\n## Đề xuất\n- ...")])
-    rep = build_report(date.fromisoformat(start), date.fromisoformat(end), region)
+    rep = build_report(date.fromisoformat(start), date.fromisoformat(end), region, DEMO)
     d = expected(sales_df, start, end, region)
     gp = (d.revenue - d.cost).sum()
 
@@ -35,7 +35,7 @@ def test_kpis_match_pandas(fake_llm, sales_df, start, end, region):
 
 def test_sections_have_table_and_chart(fake_llm, sales_df):
     fake_llm([AIMessage("tóm tắt")])
-    rep = build_report(date(2024, 1, 1), date(2024, 12, 31), None)
+    rep = build_report(date(2024, 1, 1), date(2024, 12, 31), None, DEMO)
     titles = [s["title"] for s in rep["sections"]]
     assert titles == ["Theo danh mục", "Theo khu vực", "Theo kênh bán", "Theo phân khúc khách hàng", "Top 10 sản phẩm", "Doanh thu theo tháng"]
 
@@ -54,13 +54,13 @@ def test_sections_have_table_and_chart(fake_llm, sales_df):
 
 def test_empty_period_skips_llm(fake_llm):
     fake_llm([])  # any LLM call would raise StopIteration
-    rep = build_report(date(2030, 1, 1), date(2030, 12, 31), None)
+    rep = build_report(date(2030, 1, 1), date(2030, 12, 31), None, DEMO)
     assert rep["kpis"] == {"revenue": 0.0, "gross_profit": 0.0, "gross_margin_pct": 0.0, "orders": 0, "units": 0.0,
                            "discount": 0.0, "avg_order_value": 0.0}
     assert rep["sections"] == []
 
 
-def test_report_respects_scope(fake_llm):
+def test_report_respects_token_scope(fake_llm):
     fake_llm([])
-    rep = build_report(date(2024, 1, 1), date(2025, 12, 31), None, scope=OTHER)
+    rep = build_report(date(2024, 1, 1), date(2025, 12, 31), None, OTHER)
     assert rep["kpis"]["orders"] == 0 and rep["sections"] == []

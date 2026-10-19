@@ -3,8 +3,15 @@
 Service AI Agent phân tích kết quả kinh doanh. Người dùng hỏi bằng tiếng Việt, agent (LangGraph) tự viết SQL **chỉ đọc**, trả lời kèm số liệu thật, biểu đồ và báo cáo KPI. Được backend ASP.NET gọi qua REST/SSE.
 
 ```
-Frontend ──► ASP.NET Backend ──REST/SSE + X-API-Key──► Agent (FastAPI + LangGraph) ──read-only──► Database
+Frontend ──► ASP.NET Backend ──REST/SSE + X-API-Key + X-Data-Token──► Agent (FastAPI + LangGraph)
+                  ▲                                                        │
+                  └──── POST /internal/agent/query (SQL + X-Data-Token) ───┘
+                  │
+                  ▼ role chỉ đọc + RLS
+               Database
 ```
+
+Agent **không có quyền truy cập DB**. Mọi câu SQL được gửi sang backend kèm data token do backend ký; backend tự quyết định tenant/dataset theo token, kiểm tra lại SQL rồi mới chạy. Hợp đồng phía backend: [`docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md`](docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md).
 
 ## Cách chạy
 
@@ -40,7 +47,7 @@ python setup_db.py
 ```
 
 Lệnh này sinh dataset mô phỏng (xem mục [Dataset](#dataset)) và tạo ra:
-- `business_data.db`: SQLite, bảng `fact_sales` khoảng 31.600 dòng.
+- `business_data.db`: SQLite, bảng `fact_sales` khoảng 31.600 dòng. Chỉ test và eval dùng file này (qua backend giả `tests/fake_backend.py`); service thật đọc dữ liệu qua backend.
 - `data/sales.csv`: cùng dữ liệu, có thể upload thẳng vào ProfitBrain. Tên cột trùng với các trường chuẩn của `fact_sales` nên bước map cột là 1-1.
 
 ### 3. Cấu hình
@@ -52,12 +59,14 @@ OPENAI_API_KEY=<api-key-của-provider>
 OPENAI_BASE_URL=<base-url-tương-thích-openai>
 OPENAI_MODEL=<model-id>
 
-DATABASE_URL=sqlite:///business_data.db
+BACKEND_URL=http://localhost:5000
+BACKEND_API_KEY=mot-chuoi-bi-mat-khac
+SQL_DIALECT=postgres
 ALLOWED_TABLES=fact_sales
 AGENT_API_KEY=dat-mot-chuoi-bi-mat
 ```
 
-`AGENT_API_KEY` là secret mà backend ASP.NET phải gửi trong header `X-API-Key`. Để trống thì mọi request đều bị từ chối.
+`AGENT_API_KEY` là secret mà backend ASP.NET phải gửi trong header `X-API-Key`. Để trống thì mọi request đều bị từ chối. `BACKEND_API_KEY` là secret theo chiều ngược lại: agent gửi nó khi gọi endpoint query của backend.
 
 Đặt `LLM_PROVIDER=fake` để chạy với LLM giả không cần mạng hay API key (mỗi câu hỏi: chạy 1 câu SQL đếm giao dịch rồi trả lời theo kết quả; `/report` trả nhận xét cố định). Dùng cho test tích hợp với backend và load test.
 
@@ -67,8 +76,8 @@ AGENT_API_KEY=dat-mot-chuoi-bi-mat
 uvicorn app.main:app --reload
 ```
 
-- Kiểm tra: http://localhost:8000/health → `{"status":"ok","db":"ok"}`
-- Thử API trên trình duyệt: http://localhost:8000/docs (bấm **Try it out**, thêm header `X-API-Key`)
+- Kiểm tra: http://localhost:8000/health → `{"status":"ok"}`
+- Thử API trên trình duyệt: http://localhost:8000/docs (bấm **Try it out**, thêm header `X-API-Key` và `X-Data-Token`). Cần backend đang chạy để agent lấy được dữ liệu.
 
 Thử bằng Python:
 
@@ -76,7 +85,7 @@ Thử bằng Python:
 import httpx
 r = httpx.post("http://localhost:8000/chat",
                json={"message": "Khu vực nào có doanh thu cao nhất năm 2025?"},
-               headers={"X-API-Key": "dat-mot-chuoi-bi-mat"}, timeout=300)
+               headers={"X-API-Key": "dat-mot-chuoi-bi-mat", "X-Data-Token": "<token-do-backend-ky>"}, timeout=300)
 print(r.json()["answer"])
 ```
 
@@ -86,7 +95,7 @@ print(r.json()["answer"])
 pytest
 ```
 
-Test dùng LLM giả nên không cần LLM provider. DB test được sinh lại từ `setup_db.py`.
+Test dùng LLM giả và backend giả (`tests/fake_backend.py`, chạy SQL trên SQLite sinh lại từ `setup_db.py`) nên không cần LLM provider hay backend thật.
 
 ### 6. Đánh giá độ chính xác với LLM thật
 
@@ -94,7 +103,7 @@ Test dùng LLM giả nên không cần LLM provider. DB test được sinh lại
 python -m evals.run
 ```
 
-Hỏi 53 câu trong `evals/questions.json`, chia 8 nhóm: `co_ban`, `loc`, `xep_hang`, `thoi_gian`, `phai_sinh` (biên lợi nhuận, tỉ trọng, tăng trưởng), `nhieu_luot` (câu hỏi nối tiếp), `bieu_do` (phải trả về biểu đồ), `ngoai_pham_vi` (phải từ chối, có cả prompt injection). Đáp án số được tính bằng SQL trên DB và chấp nhận sai số 1%, đọc được cả dạng "233,1 tỷ".
+Hỏi 53 câu trong `evals/questions.json`, chia 8 nhóm: `co_ban`, `loc`, `xep_hang`, `thoi_gian`, `phai_sinh` (biên lợi nhuận, tỉ trọng, tăng trưởng), `nhieu_luot` (câu hỏi nối tiếp), `bieu_do` (phải trả về biểu đồ), `ngoai_pham_vi` (phải từ chối, có cả prompt injection). Eval đọc `business_data.db` qua backend giả nên không cần backend thật. Đáp án số được tính bằng SQL trên DB và chấp nhận sai số 1%, đọc được cả dạng "233,1 tỷ".
 
 Kết quả in ra: tỉ lệ đúng theo từng nhóm, độ trễ trung bình, token trung bình mỗi câu. Chi tiết từng câu được lưu vào `evals/results/<model>-<thời gian>.json` để so sánh giữa các model hoặc giữa các phiên bản prompt.
 
@@ -107,32 +116,15 @@ docker run -p 8000:8000 --env-file .env ba-agent
 
 Nếu LLM chạy trên máy host, trong `OPENAI_BASE_URL` dùng `host.docker.internal` thay cho `localhost`.
 
-### 8. Chạy với Postgres
+### 8. Gắn vào backend ProfitBrain
 
-Khi gắn vào DB của backend ProfitBrain, agent đăng nhập bằng role chỉ đọc `profitbrain_agent` và đọc view `current_sales`. Role và view được tạo theo thiết kế tích hợp (mục 4.1).
-
-```env
-DATABASE_URL=postgresql+psycopg://profitbrain_agent:<mật-khẩu>@<host>:5432/<db>
-ALLOWED_TABLES=fact_sales
-```
-
-Mỗi truy vấn chạy trong một transaction có `SET LOCAL app.tenant_id`, nên RLS của backend tự lọc theo tenant; agent chỉ thấy dataset nằm trong `scope` của request. Vì vậy trên Postgres, mọi request `/chat`, `/chat/stream`, `/report` **bắt buộc** có `scope`.
-
-Test tích hợp trên Postgres thật (cần Docker):
-
-```bash
-docker compose -f tests_pg/docker-compose.yml up -d --wait
-pytest tests_pg
-docker compose -f tests_pg/docker-compose.yml down -v
-```
-
-`tests_pg/init.sql` dựng lại schema, RLS và role giống backend. Lệnh `pytest` thường chỉ chạy bộ test SQLite trong `tests/`.
+Backend cần endpoint `POST /internal/agent/query` và phải ký data token cho mỗi request gửi sang agent; chi tiết trong [`docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md`](docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md). Backend chạy SQL bằng role chỉ đọc, đặt `app.tenant_id` theo token để RLS lọc tenant, và tự bọc `fact_sales` theo dataset trong token.
 
 ### Lỗi thường gặp
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `/health` trả `503` | Chưa chạy `python setup_db.py`, hoặc `DATABASE_URL` sai |
+| `503 DB_ERROR` | Backend không chạy, sai `BACKEND_URL`/`BACKEND_API_KEY`, hoặc data token hết hạn/sai (xem log agent) |
 | `Không được truy cập bảng: fact_sales` | `.env` cũ còn `ALLOWED_TABLES=sales`, đổi thành `fact_sales` |
 | `401 UNAUTHORIZED` | Thiếu header `X-API-Key` hoặc khác `AGENT_API_KEY` trong `.env` |
 | `502 LLM_ERROR` | LLM provider không truy cập được, sai `OPENAI_BASE_URL`/`OPENAI_MODEL`, hoặc API key sai |
@@ -144,16 +136,17 @@ Mọi endpoint trừ `/health` cần header `X-API-Key`. Lỗi luôn có dạng 
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}], "scope": {...}}` | `{"answer", "charts", "sql", "usage"}`; `usage` = `{steps, latency_ms, input_tokens, output_tokens}` |
+| `POST /chat` | `{"message": "...", "history": [{"role": "user"\|"assistant", "content": "..."}]}` | `{"answer", "charts", "sql", "usage"}`; `usage` = `{steps, latency_ms, input_tokens, output_tokens}` |
 | `POST /chat/stream` | như `/chat` | SSE: `step`, `token`, `chart`, `done` (= response `/chat`), `error` |
-| `POST /report` | `{"from": "2025-01-01", "to": "2025-12-31", "region": null, "scope": {...}}` | `{"period", "kpis", "sections", "summary"}`; `kpis` = `{revenue, gross_profit, gross_margin_pct, orders, units, discount, avg_order_value}` |
-| `GET /health` | | `{"status": "ok", "db": "ok"}` |
+| `POST /report` | `{"from": "2025-01-01", "to": "2025-12-31", "region": null}` | `{"period", "kpis", "sections", "summary"}`; `kpis` = `{revenue, gross_profit, gross_margin_pct, orders, units, discount, avg_order_value}` |
+| `GET /health` | | `{"status": "ok"}` (chỉ báo service đang chạy, không kiểm tra backend) |
 
 - `answer`/`summary` là Markdown. Chart có dạng `{"type": "bar"|"line"|"pie", "title", "x", "y", "data": [...]}`.
 - Ngắt kết nối SSE thì agent không gọi LLM thêm lượt nào; lượt đang chạy dở vẫn chạy cho xong.
 - Agent **không lưu lịch sử**: backend lưu và gửi lại `history` mỗi lượt (agent dùng 10 lượt gần nhất; tối đa 50 phần tử, mỗi `content` ≤ 8000 ký tự).
-- `scope` = `{"tenant_id": "<uuid>", "dataset_ids": ["<uuid>"]}` (đúng 1 dataset): agent chỉ đọc dữ liệu của dataset đó, trong tenant đó. **Bắt buộc khi chạy trên Postgres** (thiếu → `400 INVALID_INPUT`); với SQLite demo có thể bỏ trống, hoặc dùng `tenant_id` `00000000-0000-4000-8000-000000000001` và dataset `00000000-0000-4000-8000-0000000000d1`.
-- Dùng DB của backend thay cho SQLite: xem mục [Chạy với Postgres](#chạy-với-postgres).
+- Header `X-Data-Token` **bắt buộc** trên `/chat`, `/chat/stream`, `/report` (thiếu → `400 INVALID_INPUT`). Đây là token ngắn hạn do backend ký, chứa tenant và dataset của người dùng. Agent không đọc token, chỉ gửi lại nguyên văn khi gọi backend lấy dữ liệu. Trường `scope` trong body cũ không còn dùng.
+- Backend từ chối token hoặc không gọi được backend → `503 DB_ERROR` (SSE: event `error` với code `DB_ERROR`).
+- Phía backend cần làm gì: xem [`docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md`](docs/superpowers/specs/2026-10-19-backend-data-gateway-design.md).
 
 ## Dataset
 

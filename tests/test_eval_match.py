@@ -5,6 +5,7 @@ import pytest
 
 from app import db
 from evals.run import check, matches
+from tests.conftest import DEMO
 
 
 @pytest.mark.parametrize("answer,expected,ok", [
@@ -40,5 +41,5 @@ def test_every_eval_case_is_well_formed():
     for case in cases:
         assert ("sql" in case) + bool(case.get("expect_chart")) + bool(case.get("expect_refusal")) == 1, case["question"]
         if "sql" in case:
-            rows = db.run_query(case["sql"])
+            rows = db.run_query(case["sql"], DEMO)
             assert len(rows) == 1 and next(iter(rows[0].values())) is not None, case["question"]

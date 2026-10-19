@@ -1,22 +1,17 @@
 import json
-from uuid import UUID
 
 import httpx
 import openai
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
-from sqlalchemy.exc import OperationalError
 
 from app import config, db
 from app.main import app
-import setup_db
-from tests.conftest import FakeLLM
+from tests.conftest import DEMO, OTHER, FakeLLM
 
 client = TestClient(app, raise_server_exceptions=False)
-KEY = {"X-API-Key": "test-key"}
-SCOPE = {"tenant_id": str(setup_db.DEMO_TENANT_ID), "dataset_ids": [str(setup_db.DEMO_DATASET_ID)]}
-EMPTY_SCOPE = {**SCOPE, "dataset_ids": [str(UUID(int=7))]}  # a dataset with no rows
+KEY = {"X-API-Key": "test-key", "X-Data-Token": DEMO}
 BY_REGION = "SELECT region, SUM(revenue) AS revenue FROM fact_sales GROUP BY region"
 
 
@@ -41,7 +36,7 @@ def llm_down(monkeypatch):
 @pytest.fixture
 def db_down(monkeypatch):
     def boom(*args, **kwargs):
-        raise OperationalError("SELECT", {}, Exception("unable to open database file"))
+        raise db.BackendError("Không gọi được backend: connection refused")
 
     monkeypatch.setattr(db, "run_query", boom)
 
@@ -55,12 +50,7 @@ def sse_events(text):
 
 
 def test_health():
-    assert client.get("/health").json() == {"status": "ok", "db": "ok"}
-
-
-def test_health_db_down(db_down):
-    r = client.get("/health")
-    assert r.status_code == 503 and r.json()["db"] == "error"
+    assert client.get("/health").json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong"}])
@@ -154,35 +144,29 @@ def test_report_db_down(db_down):
     assert r.status_code == 503 and r.json()["error"]["code"] == "DB_ERROR"
 
 
-@pytest.mark.parametrize("scope", [
-    {"tenant_id": "not-a-uuid", "dataset_ids": [SCOPE["dataset_ids"][0]]},
-    {"tenant_id": SCOPE["tenant_id"], "dataset_ids": []},
-    {"tenant_id": SCOPE["tenant_id"], "dataset_ids": [SCOPE["dataset_ids"][0]] * 2},
-])
-def test_invalid_scope(scope):
-    r = client.post("/chat", json={"message": "hi", "scope": scope}, headers=KEY)
-    assert r.status_code == 400 and r.json()["error"]["code"] == "INVALID_INPUT"
-
-
-def test_scope_required_on_postgres(monkeypatch):
-    monkeypatch.setattr(db, "DIALECT", "postgres")
+def test_data_token_required():
     for path, body in [("/chat", {"message": "hi"}), ("/chat/stream", {"message": "hi"}),
                        ("/report", {"from": "2025-01-01", "to": "2025-01-31"})]:
-        r = client.post(path, json=body, headers=KEY)
-        assert r.status_code == 400 and r.json()["error"]["message"] == "scope là bắt buộc"
+        r = client.post(path, json=body, headers={"X-API-Key": "test-key"})
+        assert r.status_code == 400 and r.json()["error"]["message"] == "X-Data-Token là bắt buộc"
 
 
-@pytest.mark.parametrize("scope,points", [(SCOPE, 3), (EMPTY_SCOPE, 0)])
-def test_chat_with_scope(fake_llm, scope, points):
+@pytest.mark.parametrize("token,points", [(DEMO, 3), (OTHER, 0)])
+def test_chat_reads_only_the_token_scope(fake_llm, token, points):
     fake_llm(script())
-    r = client.post("/chat", json={"message": "Khu vực nào doanh thu cao nhất?", "scope": scope}, headers=KEY)
+    r = client.post("/chat", json={"message": "Khu vực nào doanh thu cao nhất?"}, headers={**KEY, "X-Data-Token": token})
     assert r.status_code == 200 and len(r.json()["charts"][0]["data"]) == points
 
 
-def test_report_with_scope(fake_llm):
+def test_report_with_empty_scope(fake_llm):
     fake_llm([])  # empty dataset -> no LLM call
-    r = client.post("/report", json={"from": "2025-01-01", "to": "2025-03-31", "scope": EMPTY_SCOPE}, headers=KEY)
+    r = client.post("/report", json={"from": "2025-01-01", "to": "2025-03-31"}, headers={**KEY, "X-Data-Token": OTHER})
     assert r.status_code == 200 and r.json()["kpis"]["orders"] == 0
+
+
+def test_token_rejected_by_backend_is_db_error():
+    r = client.post("/chat", json={"message": "hi"}, headers={**KEY, "X-Data-Token": "forged-token"})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "DB_ERROR"
 
 
 def test_request_log_has_trace_id(caplog):

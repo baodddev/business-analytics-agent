@@ -2,7 +2,6 @@ import json
 import logging
 import time
 from collections.abc import Iterator
-from functools import lru_cache
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.errors import GraphRecursionError
@@ -48,24 +47,33 @@ Schema:
 GIVE_UP = "Xin lỗi, tôi chưa thể hoàn thành phân tích trong giới hạn số bước. Bạn hãy hỏi cụ thể hơn (nêu rõ chỉ số, khoảng thời gian, khu vực)."
 TIMED_OUT = "Xin lỗi, phân tích mất quá nhiều thời gian nên đã dừng lại. Bạn hãy thử lại hoặc hỏi cụ thể hơn."
 MAX_DISTINCT = 20
-SCHEMA_TTL_S = 600  # a new dataset version shows up in the prompt within this time
+SCHEMA_TTL_S = 600  # a new dataset version shows up in the prompt within this time (sooner if the backend's scope changes)
+_schemas: dict[tuple[str, int], str] = {}
 # Fixed: the scope CTE always exposes exactly these columns, whatever the underlying database types are.
 COLUMN_TYPES = {"txn_date": "DATE ('YYYY-MM-DD')", "quantity": "NUMERIC", "revenue": "NUMERIC", "cost": "NUMERIC", "discount": "NUMERIC"}
 NO_ANSWER = "Xin lỗi, tôi chưa đưa ra được câu trả lời. Bạn hãy thử diễn đạt lại câu hỏi."
 
 
-def schema_text(scope: db.Scope | None = None) -> str:
-    return _schema_text(scope, int(time.time() // SCHEMA_TTL_S))
+def schema_text(token: str) -> str:
+    # The sample query also tells us the backend-verified scope: a cache hit costs this one call instead of ~7.
+    # Keyed by that scope, never by the token: tokens are per request, and only the backend can read them.
+    res = db.query("SELECT * FROM fact_sales LIMIT 3", token)
+    if not res.get("scope"):
+        return _build_schema(res["rows"], token)
+    key = (res["scope"], int(time.time() // SCHEMA_TTL_S))
+    if key not in _schemas:
+        if len(_schemas) >= 512:
+            _schemas.clear()
+        _schemas[key] = _build_schema(res["rows"], token)
+    return _schemas[key]
 
 
-@lru_cache(maxsize=128)
-def _schema_text(scope: db.Scope | None, _bucket: int) -> str:
+def _build_schema(sample: list[dict], token: str) -> str:
     cols = ", ".join(f"{c} {COLUMN_TYPES.get(c, 'TEXT')}" for c in db.SCOPED_COLUMNS)
-    _, sample = db.safe_query("SELECT * FROM fact_sales", scope=scope, max_rows=3)
     text = f"Bảng fact_sales({cols})\nDữ liệu mẫu: {json.dumps(sample, ensure_ascii=False, default=str)}"
     # List the exact values of short categorical columns so the LLM filters on 'Miền Bắc', not 'mien bac'.
     for col in [k for k, v in (sample[0] if sample else {}).items() if isinstance(v, str) and k != "txn_date"]:
-        _, rows = db.safe_query(f"SELECT DISTINCT {col} FROM fact_sales", scope=scope, max_rows=MAX_DISTINCT + 1)
+        _, rows = db.safe_query(f"SELECT DISTINCT {col} FROM fact_sales", token, max_rows=MAX_DISTINCT + 1)
         if len(rows) <= MAX_DISTINCT:
             text += f"\nGiá trị của {col}: {', '.join(str(r[col]) for r in rows)}"
     return text
@@ -86,10 +94,10 @@ def build_graph(llm):
     return graph.compile()
 
 
-def stream_chat(message: str, history: list[dict], scope: db.Scope | None = None) -> Iterator[tuple[str, dict]]:
-    """Run the agent, yielding (event, data): step / token / chart, then a final done."""
+def stream_chat(message: str, history: list[dict], token: str) -> Iterator[tuple[str, dict]]:
+    """Run the agent on the data `token` grants, yielding (event, data): step / token / chart, then a final done."""
     started = time.monotonic()
-    messages = [SystemMessage(SYSTEM_PROMPT.format(dialect=db.DIALECT, schema=schema_text(scope)))]
+    messages = [SystemMessage(SYSTEM_PROMPT.format(dialect=db.DIALECT, schema=schema_text(token)))]
     for turn in history[-20:]:  # 10 turns = 20 messages
         messages.append((HumanMessage if turn["role"] == "user" else AIMessage)(turn["content"]))
     messages.append(HumanMessage(message))
@@ -99,8 +107,8 @@ def stream_chat(message: str, history: list[dict], scope: db.Scope | None = None
     try:
         for mode, data in build_graph(config.get_llm()).stream(
             {"messages": messages},
-            # each step = agent node + tools node; tools read the scope from configurable
-            {"recursion_limit": 2 * config.MAX_STEPS + 1, "configurable": {"scope": scope}},
+            # each step = agent node + tools node; tools read the data token from configurable
+            {"recursion_limit": 2 * config.MAX_STEPS + 1, "configurable": {"token": token}},
             stream_mode=["messages", "updates"],
         ):
             if time.monotonic() - started > config.REQUEST_TIMEOUT_S:

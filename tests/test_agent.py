@@ -8,11 +8,12 @@ def call(name, i, **args):
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call_{i}"}])
 
 
+SCOPED = {"configurable": {"token": DEMO}}
 BY_REGION = "SELECT region, SUM(revenue) AS revenue FROM fact_sales GROUP BY region"
 
 
 def run(message="Doanh thu theo khu vực?", history=()):
-    events = list(agent.stream_chat(message, list(history)))
+    events = list(agent.stream_chat(message, list(history), DEMO))
     assert events[-1][0] == "done"
     return events, events[-1][1]
 
@@ -45,7 +46,7 @@ def test_blocked_sql_goes_back_to_llm(fake_llm):
     fake_llm([call("run_sql", 1, query="DROP TABLE fact_sales"), AIMessage("Không thể thực hiện.")])
     _, done = run()
     assert done["sql"] == [] and done["answer"] == "Không thể thực hiện."
-    assert db.run_query("SELECT COUNT(*) AS n FROM fact_sales") == [{"n": len(SALES)}]
+    assert db.run_query("SELECT COUNT(*) AS n FROM fact_sales", DEMO) == [{"n": len(SALES)}]
 
 
 def test_chart_with_unknown_column_is_an_error_for_llm(fake_llm):
@@ -78,11 +79,11 @@ def test_empty_final_answer_gets_fallback(fake_llm):
 def test_large_result_is_trimmed_for_llm_but_chart_keeps_all_rows():
     from app.tools import make_chart, run_sql
 
-    msg = run_sql.invoke({"type": "tool_call", "name": "run_sql", "id": "1", "args": {"query": "SELECT * FROM fact_sales"}})
+    msg = run_sql.invoke({"type": "tool_call", "name": "run_sql", "id": "1", "args": {"query": "SELECT * FROM fact_sales"}}, config=SCOPED)
     assert "50/200" in msg.content and msg.content.count('"product_code"') == 50
     by_day = "SELECT txn_date, SUM(revenue) AS revenue FROM fact_sales GROUP BY txn_date"
     chart = make_chart.invoke({"type": "tool_call", "name": "make_chart", "id": "2",
-                               "args": {"type": "line", "title": "t", "x": "txn_date", "y": "revenue", "query": by_day}})
+                               "args": {"type": "line", "title": "t", "x": "txn_date", "y": "revenue", "query": by_day}}, config=SCOPED)
     assert len(chart.artifact["chart"]["data"]) == 200
 
 
@@ -102,7 +103,7 @@ def test_history_is_trimmed_to_last_10_turns(monkeypatch):
     assert isinstance(sent[-1], HumanMessage) and sent[-1].content == "câu mới"
 
 
-def test_tools_use_scope_from_config(monkeypatch):
+def test_tools_use_token_from_config(monkeypatch):
     seen = []
 
     class Recording(FakeLLM):
@@ -112,7 +113,7 @@ def test_tools_use_scope_from_config(monkeypatch):
 
     script = iter([call("run_sql", 1, query="SELECT COUNT(*) AS n FROM fact_sales"), AIMessage("ok")])
     monkeypatch.setattr(config, "get_llm", lambda: Recording(messages=script, disable_streaming=True))
-    list(agent.stream_chat("x", [], scope=OTHER))  # OTHER: dataset with no rows
+    list(agent.stream_chat("x", [], OTHER))  # OTHER: dataset with no rows
     assert seen[1][-1].content == '[{"n": 0}]'
 
 
@@ -122,11 +123,42 @@ def test_schema_text_describes_scope_only():
     assert "Miền Bắc" in agent.schema_text(DEMO)
 
 
-def test_schema_cache_expires(monkeypatch):
+def count_backend_calls(monkeypatch, drop_scope=False):
+    calls, real = [], db.query
+
+    def counting(*a, **k):
+        calls.append(a[0])
+        res = real(*a, **k)
+        return {"rows": res["rows"]} if drop_scope else res
+
+    monkeypatch.setattr(db, "query", counting)
+    monkeypatch.setattr(agent, "_schemas", {})
+    return calls
+
+
+def test_schema_cached_per_backend_scope(monkeypatch):
+    calls = count_backend_calls(monkeypatch)
     first = agent.schema_text(DEMO)
+    built = len(calls)
+    assert built > 1 and agent.schema_text(DEMO) == first and len(calls) == built + 1  # hit: only the sample query
+    assert agent.schema_text(OTHER) != first  # another dataset never gets the cached text
+
+
+def test_schema_cache_expires(monkeypatch):
+    calls = count_backend_calls(monkeypatch)
+    agent.schema_text(DEMO)
+    built = len(calls)
     monkeypatch.setattr(agent.time, "time", lambda: 10**10)  # far-future 10-minute bucket
-    monkeypatch.setattr(agent.db, "safe_query", lambda *a, **k: ("", []))
-    assert agent.schema_text(DEMO) != first
+    agent.schema_text(DEMO)
+    assert len(calls) == 2 * built
+
+
+def test_no_cache_without_backend_scope(monkeypatch):
+    calls = count_backend_calls(monkeypatch, drop_scope=True)
+    agent.schema_text(DEMO)
+    built = len(calls)
+    agent.schema_text(DEMO)
+    assert len(calls) == 2 * built and agent._schemas == {}
 
 
 def test_closing_stream_stops_llm_calls(monkeypatch):
@@ -139,7 +171,7 @@ def test_closing_stream_stops_llm_calls(monkeypatch):
 
     script = iter([call("run_sql", i, query="SELECT 1 FROM fact_sales") for i in range(10)])
     monkeypatch.setattr(config, "get_llm", lambda: Counting(messages=script, disable_streaming=True))
-    gen = agent.stream_chat("x", [])
+    gen = agent.stream_chat("x", [], DEMO)
     next(e for e in gen if e[0] == "step")
     gen.close()  # what Starlette does when the SSE client disconnects
     assert len(calls) == 1

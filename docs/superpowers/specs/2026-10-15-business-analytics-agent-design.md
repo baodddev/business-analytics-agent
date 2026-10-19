@@ -3,6 +3,8 @@
 Ngày: 2026-10-15
 Repo: `business-analytics-agent` (repo AI Agent; repo còn lại chứa Frontend + Backend ASP.NET)
 
+> Cập nhật 2026-10-19: agent không còn đọc DB trực tiếp mà gửi SQL qua backend kèm data token. Xem `2026-10-19-backend-data-gateway-design.md`; các mục nói về `DATABASE_URL` và `scope` bên dưới đã cũ.
+
 ## 1. Mục tiêu
 
 Một service AI Agent cho phép người dùng (thông qua Frontend → Backend ASP.NET) hỏi bằng ngôn ngữ tự nhiên (tiếng Việt) về kết quả kinh doanh và nhận lại câu trả lời có số liệu thật, biểu đồ, và báo cáo tổng quan tự động.

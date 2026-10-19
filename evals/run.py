@@ -2,6 +2,7 @@
 
 Prints accuracy per question group, latency and token usage, and saves every answer to evals/results/<model>-<time>.json
 so runs (different models, prompt changes) can be compared in the thesis report.
+Data comes from business_data.db (python setup_db.py) through the in-process fake backend, not the real one.
 """
 import json
 import os
@@ -10,7 +11,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from app import agent, db
+from app import agent, config, db
+from tests import fake_backend
 
 UNITS = {"tỷ": 1e9, "triệu": 1e6, "nghìn": 1e3, "ngàn": 1e3}
 REFUSAL = re.compile(r"không (có|thể|đủ|được|hỗ trợ|thực hiện|tìm thấy|chứa)|ngoài phạm vi")
@@ -40,16 +42,19 @@ def check(case: dict, done: dict) -> tuple[bool, object]:
         return bool(REFUSAL.search(done["answer"].lower())) and not done["charts"], "từ chối"
     if case.get("expect_chart"):
         return bool(done["charts"]), "có biểu đồ"
-    expected = next(iter(db.run_query(case["sql"])[0].values()))
+    expected = next(iter(db.run_query(case["sql"], fake_backend.DEMO_TOKEN)[0].values()))
     return matches(done["answer"], expected), expected
 
 
 def main():
+    # The eval measures the LLM, so it reads the local demo DB instead of needing the backend running.
+    config.BACKEND_API_KEY, db._client = fake_backend.API_KEY, fake_backend.client(Path("business_data.db"))
+    db.DIALECT = "sqlite"
     cases = json.loads((Path(__file__).parent / "questions.json").read_text(encoding="utf-8"))
     results, by_group = [], defaultdict(lambda: [0, 0])
     for i, case in enumerate(cases, 1):
         try:
-            *_, (_, done) = agent.stream_chat(case["question"], case.get("history", []))
+            *_, (_, done) = agent.stream_chat(case["question"], case.get("history", []), fake_backend.DEMO_TOKEN)
         except Exception as e:  # one provider error must not abort the whole eval
             done = {"answer": f"<{type(e).__name__}: {str(e)[:150]}>", "charts": [], "sql": [], "usage": {}}
         ok, expected = check(case, done)
